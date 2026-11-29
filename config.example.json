@@ -1,0 +1,15 @@
+{
+  "fields": [
+    "model",
+    "git_branch",
+    "context_remaining",
+    "tps"
+  ],
+  "layout": "powerline",
+  "gap": 2,
+  "wrap": true,
+  "use_colors": true,
+  "show_missing": true,
+  "powerline_glyphs": false,
+  "colors": {}
+}

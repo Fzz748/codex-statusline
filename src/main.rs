@@ -1,0 +1,76 @@
+mod git;
+mod install;
+mod mcp;
+mod render;
+mod snapshot;
+mod speed;
+
+use std::env;
+use std::error::Error;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("codex-statusline: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let mut args = env::args_os().skip(1);
+    match args.next().as_deref().and_then(|arg| arg.to_str()) {
+        Some("--version") => println!("codex-statusline {}", env!("CARGO_PKG_VERSION")),
+        Some("--help" | "-h") => {
+            println!("codex-statusline [--config PATH]\ncodex-statusline --install [--activate]")
+        }
+        Some("--install") => {
+            let activate = match args.next() {
+                None => false,
+                Some(flag) if flag == "--activate" && args.next().is_none() => true,
+                _ => return Err("usage: codex-statusline --install [--activate]".into()),
+            };
+            install::run(activate)?;
+        }
+        Some("--config") => {
+            let path = args.next().ok_or("--config requires a path")?;
+            if args.next().is_some() {
+                return Err("usage: codex-statusline --config PATH".into());
+            }
+            serve(Some(PathBuf::from(path)))?;
+        }
+        None => serve(None)?,
+        _ => return Err("unknown argument (see --help)".into()),
+    }
+    Ok(())
+}
+
+fn serve(path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    let config = match path {
+        Some(path) => load_config(&path)?,
+        None => {
+            let path = env::current_exe()?.with_file_name("config.json");
+            match fs::read(&path) {
+                Ok(data) => parse_config(&path, &data)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => render::Config::default(),
+                Err(error) => return Err(format!("{}: {error}", path.display()).into()),
+            }
+        }
+    };
+    mcp::serve(io::stdin().lock(), io::stdout().lock(), config)?;
+    Ok(())
+}
+
+fn load_config(path: &Path) -> Result<render::Config, Box<dyn Error>> {
+    let data = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    parse_config(path, &data)
+}
+
+fn parse_config(path: &Path, data: &[u8]) -> Result<render::Config, Box<dyn Error>> {
+    serde_json::from_slice(data).map_err(|error| format!("{}: {error}", path.display()).into())
+}
