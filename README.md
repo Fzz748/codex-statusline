@@ -2,41 +2,95 @@
 
 [简体中文](README.zh-CN.md)
 
-A Powerline-style footer for Codex CLI that shows the active model, Git branch, remaining context, and estimated output speed in tokens per second. It uses Codex’s experimental [Custom status line interface](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md), so there is no need to fork Codex.
+A customizable Powerline footer for Codex CLI. The default Twilight slant layout shows the model, Git branch, remaining context, and live output speed.
 
-![Codex CLI footer showing the model, Git branch, context remaining, and tok/s in the Twilight slant style](screenshots/codex-statusline-twilight-slant.png)
+![The default Twilight slant footer in an idle Codex CLI session](screenshots/codex-statusline-live-idle.png)
 
-*Twilight with the default slanted separators. The screenshot uses test data.*
+*Codex CLI 0.172.0-alpha.2 running the Rust provider with its own idle snapshot. Context and output speed are unavailable before the first response.*
 
-## Install from source
+- **Native Codex MCP integration.** Uses the official Custom status line interface over stdio and runs with an unmodified Codex CLI. [Official interface](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
+- **Live and average TPS.** See the recent output rate and the activity-weighted average separately. Choose from 37 fields, including native footer metrics and quota reset times.
+- **Customizable layouts and Git worktree support.** Two Powerline themes, four separator styles, and four other layouts.
+- **Local and cross-platform.** The provider has no network requests, telemetry, credential access, or session-log reads. Prebuilt packages cover Windows, macOS, and Linux on x86_64 and ARM64.
 
-You need Git, Rust 1.89 or later with Cargo, and [Codex CLI 0.171.0 or later](https://github.com/openai/codex/releases/tag/rust-v0.171.0). Check with `git --version`, `rustc --version`, and `codex --version`.
+## Quick install
 
-Install on the machine running the **Codex app-server**. If your terminal or Herdr connects to a remote app-server, run the installer on that host, not on the machine displaying the terminal.
-
-**Windows (PowerShell)**
-
-```powershell
-git clone https://github.com/Fzz748/codex-statusline.git
-cd codex-statusline
-.\scripts\install.ps1 --activate
-```
-
-If PowerShell blocks script execution, run the equivalent command in the cloned repository without changing your execution policy:
-
-```powershell
-cargo run --release --locked -- --install --activate
-```
+Install on the **Codex app-server host**, including when connecting from Herdr or a remote terminal. You need [Codex CLI 0.171.0 or later](https://github.com/openai/codex/releases/tag/rust-v0.171.0) and access to [GitHub Releases](https://github.com/Fzz748/codex-statusline/releases). Prebuilt installation requires no Rust, Cargo, Git, or administrator privileges.
 
 **macOS and Linux**
 
 ```sh
-git clone https://github.com/Fzz748/codex-statusline.git
-cd codex-statusline
-./scripts/install.sh --activate
+curl -fLo install-release.sh https://raw.githubusercontent.com/Fzz748/codex-statusline/main/scripts/install-release.sh
+sh ./install-release.sh --activate
 ```
 
-The installer builds the provider, copies it into your Codex home, and registers it as a local stdio MCP server. `--activate` also enables and selects it when there is no conflicting choice. It leaves an explicitly disabled feature or a different selected provider alone. Omit `--activate` to register it without selecting it.
+**Windows (PowerShell)**
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Fzz748/codex-statusline/main/scripts/install-release.ps1' -OutFile .\install-release.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Activate
+```
+
+The Windows execution policy applies only to the child process. Both installers select the latest stable release by default, verify the archive’s SHA-256, and register the provider in `CODEX_HOME` (default `~/.codex`). To register it without selecting it, omit `--activate` or `-Activate`. Activation respects an explicitly disabled feature and any existing provider choice. The printed paths identify the executable, global Codex configuration, and provider settings.
+
+### Update or roll back
+
+Rerun either quick-install command to update. Your `config.json` is preserved. If Windows reports that the executable is in use, close Codex and stop any remaining `codex-statusline.exe` process, then retry. To select an existing release tag, replace `v0.1.0` in these examples:
+
+```sh
+sh ./install-release.sh --version v0.1.0
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Version v0.1.0
+```
+
+### Uninstall
+
+Run the matching command using the same `CODEX_HOME` you installed into. The installer removes its own MCP registration and executable. It switches to the built-in footer only if Codex Statusline is selected. It preserves provider settings by default.
+
+```sh
+sh ./install-release.sh --uninstall
+# Delete provider settings as well
+sh ./install-release.sh --uninstall --purge
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall
+# Delete provider settings as well
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall -Purge
+```
+
+If you installed an older binary without an uninstall command, install the current version first. If you removed the executable by hand, run a separate copy of the current executable with `--uninstall` to remove its registration.
+
+<details>
+<summary>Install from source</summary>
+
+Use Git and stable Rust with Cargo (1.89 or later).
+
+```sh
+git clone https://github.com/Fzz748/codex-statusline.git
+cd codex-statusline
+cargo run --release --locked -- --install --activate
+```
+
+The command works in PowerShell too. The repository also includes [a Shell build helper](scripts/install.sh) and [a PowerShell build helper](scripts/install.ps1).
+
+</details>
+
+## Layouts and live metrics
+
+![Codex TUI demo cycling through Agent states, live and average TPS, and context remaining](screenshots/codex-statusline-motion.gif)
+
+*The GIF and gallery use a real Codex TUI and Rust renderer with replayed sample metrics. The values illustrate the display during a run and do not measure model inference.*
+
+| Twilight and Classic | Powerline variants | Other layouts |
+| --- | --- | --- |
+| [Twilight slant](screenshots/codex-statusline-twilight-slant.png) | [Rounded](screenshots/codex-statusline-twilight-rounded.png) | [Strip](screenshots/codex-statusline-strip.png) |
+| [Classic slant](screenshots/codex-statusline-classic-slant.png) | [Angled](screenshots/codex-statusline-twilight-angled.png) | [Row](screenshots/codex-statusline-row.png) |
+| | [Flat](screenshots/codex-statusline-twilight-flat.png) | [Column](screenshots/codex-statusline-column.png) · [Plain](screenshots/codex-statusline-plain.png) |
+
+Codex’s single-line footer can clip multi-line layouts such as `column`. See the [recording instructions](screenshots/README.md) to reproduce the gallery and record a real inference session.
 
 ## Enable and verify
 
@@ -55,14 +109,18 @@ Copy [`config.example.json`](config.example.json) to **`config.json` next to the
 | Windows | `%USERPROFILE%\.codex\codex-statusline\config.json` |
 | macOS / Linux | `~/.codex/codex-statusline/config.json` |
 
-If `CODEX_HOME` is set, use `$CODEX_HOME/codex-statusline/config.json` on the app-server host instead. The custom home directory must already exist before installation. Restart Codex after editing the file so the provider reloads it.
+If `CODEX_HOME` is set, use `$CODEX_HOME/codex-statusline/config.json` on the app-server host instead. Restart Codex after editing the file so the provider reloads it.
 
-For example, to keep the default Powerline layout and add both quota indicators:
+This configuration adds both remaining-quota percentages and their countdowns to the default footer.
 
 ```json
 {
   "layout": "powerline",
-  "fields": ["model", "git_branch", "context_remaining", "tps", "five_hour_limit", "weekly_limit"]
+  "fields": [
+    "model", "git_branch", "context_remaining", "tps",
+    "five_hour_limit", "five_hour_limit_reset_in",
+    "weekly_limit", "weekly_limit_reset_in"
+  ]
 }
 ```
 
@@ -89,6 +147,7 @@ Twilight slant shows `model`, `git_branch`, `context_remaining`, and `tps` by de
 | Workspace and Git | `current_dir`, `project_name`, `hostname`, `git_branch`, `branch_changes`, `workspace_headline` |
 | Version and access | `codex_version`, `profile`, `permissions`, `approval_mode` |
 | Usage and quotas | `context_remaining`, `context_used`, `context_window_size`, `used_tokens`, `total_input_tokens`, `output_tokens`, `tps`, `average_tps`, `five_hour_limit`, `weekly_limit` |
+| Quota resets | `five_hour_limit_reset_at`, `five_hour_limit_reset_in`, `weekly_limit_reset_at`, `weekly_limit_reset_in` |
 | Thread and billing | `agent_state`, `thread_id`, `thread_name`, `thread_title`, `thread_credits`, `estimated_thread_cost` |
 
 - `model_with_reasoning` combines the model with available reasoning and service tier labels, and `fast_mode` shows the current tier. `daybreak_blue` and `daybreak_red` display **Daybreak on**, while `standard` displays **Daybreak off**. The snapshot reports the effective access program and exposes no separate side-conversation flag. An absent program leaves the value unknown.
@@ -98,20 +157,41 @@ Twilight slant shows `model`, `git_branch`, `context_remaining`, and `tps` by de
 - `current_dir` displays the path reported in the snapshot. `project_name` uses the local Git checkout directory, including the root of a linked worktree. `hostname` is the **app-server host’s** OS hostname. A remote TUI can display a different hostname in its built-in footer.
 - `branch_changes` refreshes in the background only when selected. It counts committed line changes from the default branch’s merge base to `HEAD`, using a local symbolic remote HEAD or, as a fallback, a local `main` or `master` ref. Results are cached per workspace and commit pair. Worktree edits, staged edits, and untracked files are outside this count. The lookup uses existing local Git data and hides the field when there is no usable local base.
 
+### Quota reset fields
+
+| Field | Example |
+| --- | --- |
+| `five_hour_limit_reset_at` | `5h Reset 15:30 UTC` |
+| `five_hour_limit_reset_in` | `5h Reset 2h 15m` |
+| `weekly_limit_reset_at` | `W Reset Dec 4 09:00 UTC` |
+| `weekly_limit_reset_in` | `W Reset 3d 12h` |
+
+Quota fields use the 300- and 10080-minute windows in the Codex snapshot. For snapshots that omit window durations, the provider falls back to the conventional primary and secondary slots. Absolute times are always UTC, including on remote app-server hosts. The countdown refreshes when Codex reads the footer and displays `Due` once the timestamp passes. The quota percentage still comes from the last snapshot. Missing or invalid timestamps follow `show_missing`.
+
 ### Unavailable in the 0.171.0 snapshot
 
 `pull_request_number` requires the open PR associated with the current branch. `task_progress` requires the latest `update_plan` counts. Both fields are currently unsupported. [Native footer values](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/status_surfaces.rs) · [MCP snapshot types](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/references/statusline.d.ts)
 
 ## How TPS is measured
 
-The provider divides the change in cumulative output tokens by the elapsed time between successive Codex snapshots. It is an estimate, not the model server’s decode rate. Batched updates can make the number jump or briefly show zero. The provider runs locally over stdio; it does not read session logs or credentials, send telemetry, or make network requests.
+Live TPS divides the change in cumulative output tokens by the monotonic time between successive active snapshots. Average TPS divides total observed output by active time. Samples are tracked by thread. Batched updates can produce jumps or brief zeroes. Both rates are estimates based on what Codex reports.
 
-## Troubleshooting and uninstall
+## Troubleshooting
 
 - **No provider in the menu:** Run `codex features list` and look for `tui_extensions_statusline`. Verify the MCP registration with `codex mcp list` on the app-server host, then restart Codex and open a new chat.
 - **Footer stopped updating:** Press **F2** to inspect the error and reselect **Codex Statusline** to restart polling.
-- **Updating on Windows:** Exit Codex first if the installed executable is in use, then rerun the installer from the updated checkout.
-- **Uninstall:** Select **Default status line**, then run `codex mcp remove codex-statusline`. Back up `config.json` before deleting the installation directory if you want to keep your layout.
+
+## Release targets
+
+A `v*` tag matching `Cargo.toml` runs the six-target [Release workflow](.github/workflows/release.yml). A manual workflow run builds and uploads CI artifacts for review. A tag push publishes a GitHub Release after all checks pass.
+
+| Platform | Architectures | Asset suffix |
+| --- | --- | --- |
+| Windows | x86_64, ARM64 | `windows-{x86_64,arm64}.zip` |
+| macOS 11+ | x86_64, ARM64 | `macos-{x86_64,arm64}.tar.gz` |
+| Linux | x86_64, ARM64 | `linux-{x86_64,arm64}.tar.gz` |
+
+Assets use the `codex-statusline-` prefix and have sibling `.sha256` files. Each package contains the executable, MIT license, and both configuration examples. Linux builds link musl statically to avoid a glibc version requirement.
 
 ## Development
 
@@ -120,6 +200,9 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
+sh tests/install-release.sh
 ```
+
+On Windows, run `pwsh -NoProfile -File tests/install-release.ps1` after the release build.
 
 [MIT license](LICENSE). The Powerline layout is inspired by [ccstatusline](https://github.com/sirmalloc/ccstatusline).

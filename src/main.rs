@@ -1,6 +1,7 @@
 mod git;
 mod install;
 mod mcp;
+mod quota;
 mod render;
 mod snapshot;
 mod speed;
@@ -27,7 +28,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("--version") => println!("codex-statusline {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
-            println!("codex-statusline [--config PATH]\ncodex-statusline --install [--activate]")
+            println!(
+                "codex-statusline [--config PATH]\ncodex-statusline --install [--activate]\ncodex-statusline --uninstall [--purge]"
+            )
         }
         Some("--install") => {
             let activate = match args.next() {
@@ -36,6 +39,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 _ => return Err("usage: codex-statusline --install [--activate]".into()),
             };
             install::run(activate)?;
+        }
+        Some("--uninstall") => {
+            let purge = match args.next() {
+                None => false,
+                Some(flag) if flag == "--purge" && args.next().is_none() => true,
+                _ => return Err("usage: codex-statusline --uninstall [--purge]".into()),
+            };
+            install::uninstall(purge)?;
         }
         Some("--config") => {
             let path = args.next().ok_or("--config requires a path")?;

@@ -97,3 +97,106 @@ fn leaves_a_colliding_global_mcp_entry_intact() {
     let binary = format!("codex-statusline{}", std::env::consts::EXE_SUFFIX);
     assert!(!home.0.join("codex-statusline").join(binary).exists());
 }
+
+fn uninstall(home: &Path, purge: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codex-statusline"));
+    command.env("CODEX_HOME", home).arg("--uninstall");
+    if purge {
+        command.arg("--purge");
+    }
+    command.output().unwrap()
+}
+
+#[test]
+fn updates_in_custom_home_and_uninstalls_only_managed_files() {
+    let home = TestHome::new();
+    let custom_home = home.0.join("custom codex home");
+    assert!(install(&custom_home, true).status.success());
+    let managed = custom_home.join("codex-statusline");
+    let settings = managed.join("config.json");
+    let binary = managed.join(format!("codex-statusline{}", std::env::consts::EXE_SUFFIX));
+    let config = custom_home.join("config.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{original}\n# other provider\n[mcp_servers.other]\ncommand = 'other-binary'\n"),
+    )
+    .unwrap();
+    fs::write(&settings, r#"{"fields":["model"]}"#).unwrap();
+    fs::write(&binary, b"older executable").unwrap();
+    fs::write(managed.join("user-note"), b"preserve me").unwrap();
+
+    assert!(install(&custom_home, false).status.success());
+    assert_eq!(
+        fs::read(&binary).unwrap(),
+        fs::read(env!("CARGO_BIN_EXE_codex-statusline")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(&settings).unwrap(),
+        r#"{"fields":["model"]}"#
+    );
+
+    let result = uninstall(&custom_home, false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(!binary.exists());
+    assert!(settings.exists());
+    let after = fs::read_to_string(&config).unwrap();
+    let doc: DocumentMut = after.parse().unwrap();
+    assert!(doc["mcp_servers"].get("codex-statusline").is_none());
+    assert_eq!(
+        doc["mcp_servers"]["other"]["command"].as_str(),
+        Some("other-binary")
+    );
+    assert_eq!(doc["tui"]["status_line_provider"].as_str(), Some("default"));
+    assert_eq!(
+        doc["features"]["tui_extensions_statusline"].as_bool(),
+        Some(true)
+    );
+    assert!(after.contains("# other provider"));
+    assert!(uninstall(&custom_home, true).status.success());
+    assert!(uninstall(&custom_home, true).status.success());
+    assert!(!settings.exists());
+    assert!(managed.join("user-note").is_file());
+    assert_eq!(fs::read_to_string(config).unwrap(), after);
+}
+
+#[test]
+fn uninstall_preserves_other_provider_selection_and_foreign_registration() {
+    let home = TestHome::new();
+    let config = home.0.join("config.toml");
+    let original = "[tui]\nstatus_line_provider = { server = 'other', tool = 'footer' }\n[mcp_servers.codex-statusline]\ncommand = 'foreign executable'\n";
+    fs::write(&config, original).unwrap();
+    assert!(uninstall(&home.0, true).status.success());
+    assert_eq!(fs::read_to_string(config).unwrap(), original);
+}
+
+#[cfg(windows)]
+#[test]
+fn cleanly_reports_a_locked_windows_executable_during_update() {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let home = TestHome::new();
+    assert!(install(&home.0, false).status.success());
+    let binary = home.0.join("codex-statusline/codex-statusline.exe");
+    let config = home.0.join("config.toml");
+    let previous = fs::read(&config).unwrap();
+    fs::write(&binary, b"older executable").unwrap();
+    // FILE_SHARE_READ permits the byte comparison and blocks a rename over the executable.
+    let lock = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&binary)
+        .unwrap();
+    let result = install(&home.0, false);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Close Codex"));
+    assert_eq!(fs::read(&binary).unwrap(), b"older executable");
+    assert_eq!(fs::read(config).unwrap(), previous);
+    drop(lock);
+    assert!(install(&home.0, false).status.success());
+}

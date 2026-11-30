@@ -1,4 +1,5 @@
 use crate::git;
+use crate::quota;
 use crate::snapshot::{Period, Snapshot};
 use crate::speed::Rates;
 use serde::Deserialize;
@@ -35,7 +36,11 @@ enum Field {
     ContextRemaining,
     ContextUsed,
     FiveHourLimit,
+    FiveHourLimitResetAt,
+    FiveHourLimitResetIn,
     WeeklyLimit,
+    WeeklyLimitResetAt,
+    WeeklyLimitResetIn,
     ThreadId,
     ThreadName,
     ThreadTitle,
@@ -219,6 +224,10 @@ impl Default for Config {
 
 impl Config {
     pub fn render(&self, snapshot: Snapshot<'_>, rates: Rates) -> Value {
+        self.render_at(snapshot, rates, quota::now_unix())
+    }
+
+    fn render_at(&self, snapshot: Snapshot<'_>, rates: Rates, now: u64) -> Value {
         let powerline = matches!(self.layout, Layout::Powerline);
         let strip = matches!(self.layout, Layout::Strip);
         let defaults = if powerline {
@@ -233,14 +242,17 @@ impl Config {
             }
         }
         if powerline {
-            return self.render_powerline(fields, &snapshot, &rates);
+            return self.render_powerline(fields, &snapshot, &rates, now);
         }
         let rendered: Vec<_> = fields
             .into_iter()
             .filter_map(|field| {
-                let value = self.field_value(field, &snapshot, &rates).or_else(|| {
-                    (self.show_missing && field.show_placeholder(&snapshot)).then(|| "—".to_owned())
-                })?;
+                let value = self
+                    .field_value(field, &snapshot, &rates, now)
+                    .or_else(|| {
+                        (self.show_missing && field.show_placeholder(&snapshot))
+                            .then(|| "—".to_owned())
+                    })?;
                 let label = field.label(strip);
                 let text = if label.is_empty() {
                     value
@@ -299,7 +311,13 @@ impl Config {
         }
     }
 
-    fn field_value(&self, field: Field, snapshot: &Snapshot<'_>, rates: &Rates) -> Option<String> {
+    fn field_value(
+        &self,
+        field: Field,
+        snapshot: &Snapshot<'_>,
+        rates: &Rates,
+        now: u64,
+    ) -> Option<String> {
         if field == Field::BranchChanges {
             let cwd = snapshot.cwd()?;
             return self
@@ -309,7 +327,7 @@ impl Config {
                 .get(cwd)
                 .map(|changes| changes.to_string());
         }
-        field.value(snapshot, rates)
+        field.value(snapshot, rates, now)
     }
 
     fn render_powerline(
@@ -317,6 +335,7 @@ impl Config {
         fields: Vec<Field>,
         snapshot: &Snapshot<'_>,
         rates: &Rates,
+        now: u64,
     ) -> Value {
         let visible: Vec<_> = fields
             .into_iter()
@@ -327,7 +346,7 @@ impl Config {
                     }
                     Field::Tps => rates.recent.map(PowerlineValue::Tps),
                     _ => self
-                        .field_value(field, snapshot, rates)
+                        .field_value(field, snapshot, rates, now)
                         .map(PowerlineValue::Text),
                 };
                 let value = value.or_else(|| {
@@ -559,7 +578,9 @@ impl Field {
             Self::ContextRemaining => "Ctx",
             Self::ContextUsed => "Ctx used",
             Self::FiveHourLimit => "5h",
+            Self::FiveHourLimitResetAt | Self::FiveHourLimitResetIn => "5h Reset",
             Self::WeeklyLimit => "Week",
+            Self::WeeklyLimitResetAt | Self::WeeklyLimitResetIn => "W Reset",
             Self::ThreadId => "Thread",
             Self::ThreadCredits => "Credits",
             Self::EstimatedThreadCost => "Cost",
@@ -578,7 +599,11 @@ impl Field {
             | Self::ContextUsed
             | Self::ContextWindowSize
             | Self::FiveHourLimit
+            | Self::FiveHourLimitResetAt
+            | Self::FiveHourLimitResetIn
             | Self::WeeklyLimit
+            | Self::WeeklyLimitResetAt
+            | Self::WeeklyLimitResetIn
             | Self::ThreadCredits
             | Self::EstimatedThreadCost => Section::Limits,
             Self::AgentState
@@ -665,13 +690,18 @@ impl Field {
             | Self::ContextWindowSize
             | Self::ThreadCredits
             | Self::EstimatedThreadCost => "status-usage",
-            Self::FiveHourLimit | Self::WeeklyLimit => "status-limit",
+            Self::FiveHourLimit
+            | Self::WeeklyLimit
+            | Self::FiveHourLimitResetAt
+            | Self::FiveHourLimitResetIn
+            | Self::WeeklyLimitResetAt
+            | Self::WeeklyLimitResetIn => "status-limit",
             Self::AgentState => "status-state",
             _ => "status-metadata",
         }
     }
 
-    fn value(self, snapshot: &Snapshot<'_>, rates: &Rates) -> Option<String> {
+    fn value(self, snapshot: &Snapshot<'_>, rates: &Rates, now: u64) -> Option<String> {
         let value = match self {
             Self::Model => Some(snapshot.model().to_owned()),
             Self::ModelWithReasoning => snapshot.model_with_reasoning(),
@@ -700,7 +730,19 @@ impl Field {
             Self::ContextRemaining => snapshot.context_remaining().map(percentage),
             Self::ContextUsed => snapshot.context_used().map(percentage),
             Self::FiveHourLimit => snapshot.limit_remaining(Period::FiveHour).map(percentage),
+            Self::FiveHourLimitResetAt => snapshot
+                .limit_reset(Period::FiveHour)
+                .map(|reset| reset.utc(now)),
+            Self::FiveHourLimitResetIn => snapshot
+                .limit_reset(Period::FiveHour)
+                .map(|reset| reset.countdown(now)),
             Self::WeeklyLimit => snapshot.limit_remaining(Period::Weekly).map(percentage),
+            Self::WeeklyLimitResetAt => snapshot
+                .limit_reset(Period::Weekly)
+                .map(|reset| reset.utc(now)),
+            Self::WeeklyLimitResetIn => snapshot
+                .limit_reset(Period::Weekly)
+                .map(|reset| reset.countdown(now)),
             Self::ThreadId => snapshot.id().map(str::to_owned),
             Self::ThreadName => snapshot.thread_name().map(str::to_owned),
             Self::ThreadTitle => snapshot
@@ -950,15 +992,15 @@ mod tests {
         let cwd = repo.0.to_string_lossy();
         let mut settings: Value =
             serde_json::from_str(include_str!("../config.full.example.json")).unwrap();
-        assert_eq!(settings["fields"].as_array().unwrap().len(), 33);
+        assert_eq!(settings["fields"].as_array().unwrap().len(), 37);
         settings["layout"] = json!("powerline");
         let mut config: Config = serde_json::from_value(settings).unwrap();
         let data = json!({
             "app":{"display_mode":"raw","cli_version":"0.171.0"},
             "config":{"profile":"development"},
             "account":{"workspace":{"headline":"N".repeat(50)},"rate_limits":[{"limit_id":"codex",
-                "primary_limit":{"window_minutes":300,"used_percent":20},
-                "secondary_limit":{"window_minutes":10080,"used_percent":25}
+                "primary_limit":{"window_minutes":300,"used_percent":20,"resets_at":1709220600},
+                "secondary_limit":{"window_minutes":10080,"used_percent":25,"resets_at":1709825400}
             }]},
             "thread":{"id":"I".repeat(50), "name":"T".repeat(50),
                 "workspace":{"cwd":cwd},
@@ -977,7 +1019,12 @@ mod tests {
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         while config
-            .field_value(Field::BranchChanges, &Snapshot::new(&data), &rates)
+            .field_value(
+                Field::BranchChanges,
+                &Snapshot::new(&data),
+                &rates,
+                1709220000,
+            )
             .is_none()
         {
             assert!(
@@ -1001,15 +1048,18 @@ mod tests {
                     .is_some_and(|children| children.iter().any(|child| has_text(child, needle)))
         }
         for (style, expected_children) in [
-            (PowerlineStyle::Slant, 67),
-            (PowerlineStyle::Rounded, 67),
-            (PowerlineStyle::Angled, 66),
-            (PowerlineStyle::Flat, 33),
+            (PowerlineStyle::Slant, 75),
+            (PowerlineStyle::Rounded, 75),
+            (PowerlineStyle::Angled, 74),
+            (PowerlineStyle::Flat, 37),
         ] {
             config.powerline_style = style;
             let tree = config.render(Snapshot::new(&data), Rates { ..rates });
             let count = count_nodes(&tree);
             assert!(count < 256, "footer used {count} UiTree nodes");
+            // Even counting JSON framing and styling metadata, the wire value
+            // remains well below the 64 KiB serialized UiTree limit.
+            assert!(tree.to_string().len() < 65_536);
             assert_eq!(
                 tree["children"].as_array().unwrap().len(),
                 expected_children
@@ -1020,6 +1070,36 @@ mod tests {
             let shortened = cwd.chars().take(32).collect::<String>() + "…";
             assert!(has_text(&tree, &shortened));
         }
+    }
+
+    #[test]
+    fn quota_fields_are_opt_in_and_count_down_on_each_render() {
+        let config: Config = serde_json::from_value(json!({
+            "layout":"plain",
+            "fields":["five_hour_limit","five_hour_limit_reset_at","five_hour_limit_reset_in",
+                "weekly_limit_reset_at","weekly_limit_reset_in"]
+        }))
+        .unwrap();
+        let data = json!({"account":{"rate_limits":[{"limit_id":"codex",
+            "primary_limit":{"window_minutes":10080,"used_percent":39,"resets_at":null},
+            "secondary_limit":{"window_minutes":300,"used_percent":18,"resets_at":1709220600}
+        }]}});
+        let render = |now| config.render_at(Snapshot::new(&data), Rates::default(), now);
+        assert_eq!(
+            render(1709219850),
+            "5h 82%  5h Reset 15:30 UTC  5h Reset 12m 30s  W Reset —  W Reset —"
+        );
+        assert_eq!(
+            render(1709220565),
+            "5h 82%  5h Reset 15:30 UTC  5h Reset 35s  W Reset —  W Reset —"
+        );
+        assert_eq!(
+            render(1709220601),
+            "5h 82%  5h Reset 15:30 UTC  5h Reset Due  W Reset —  W Reset —"
+        );
+        let default =
+            Config::default().render_at(Snapshot::new(&data), Rates::default(), 1709220601);
+        assert!(!default.to_string().contains("Reset"));
     }
 
     #[test]

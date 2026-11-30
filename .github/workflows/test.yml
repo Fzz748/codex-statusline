@@ -17,3 +17,9 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/install-release.ps1
+      - if: runner.os != 'Windows'
+        shell: bash
+        run: sh tests/install-release.sh

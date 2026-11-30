@@ -293,3 +293,46 @@ fn protocol_errors_preserve_ids_and_allow_following_requests() {
     assert_eq!(replies[9]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(powerline_labels(&footer(&replies[10]))[0], "✦ Codex");
 }
+
+#[test]
+fn quota_resets_use_snapshot_windows_in_the_mcp_response() {
+    let settings = std::env::temp_dir().join(format!(
+        "codex-statusline-quota-fields-{}.json",
+        std::process::id()
+    ));
+    fs::write(
+        &settings,
+        json!({"layout":"row", "fields":[
+            "five_hour_limit", "five_hour_limit_reset_at", "five_hour_limit_reset_in",
+            "weekly_limit", "weekly_limit_reset_at", "weekly_limit_reset_in"
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let limits = json!({"account":{"rate_limits":[{
+        "limit_id":"codex",
+        "primary_limit":{"window_minutes":10080,"used_percent":69,"resets_at":null},
+        "secondary_limit":{"window_minutes":300,"used_percent":18,"resets_at":946684800}
+    }]}});
+    let replies = exchange_with_config([read(1, limits).to_string()], Some(&settings));
+    fs::remove_file(settings).unwrap();
+    let tree = footer(&replies[0]);
+    assert_supported_ui(&tree);
+    let values: Vec<_> = tree["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["children"][0].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        values,
+        [
+            "5h 82%",
+            "5h Reset Jan 1 2000 00:00 UTC",
+            "5h Reset Due",
+            "Week 31%",
+            "W Reset —",
+            "W Reset —"
+        ]
+    );
+}

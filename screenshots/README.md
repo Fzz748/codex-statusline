@@ -1,0 +1,39 @@
+# Recording Codex Statusline
+
+[中文说明](#录制说明)
+
+The idle capture uses a real Codex snapshot and the Rust provider directly. The gallery and GIF replay sample counters and Agent states in the official MCP snapshot envelope, through the Rust provider and a real Codex TUI. The replay does not perform inference. Some versions of Codex clip the column layout to one line.
+
+To regenerate the images on Linux, install Codex CLI 0.171.0 or later, Node.js 18+, Xvfb, xterm, xwininfo, ImageMagick, FFmpeg, and a Nerd Font. In the repository root, run:
+
+```sh
+cargo build --release --locked
+STATUSLINE_FONT='DejaVuSansM Nerd Font Mono' bash scripts/record-demo.sh
+# For a font kept outside your system font directories
+STATUSLINE_FONT_FILE=/path/to/DejaVuSansMNerdFontMono-Regular.ttf bash scripts/record-demo.sh
+```
+
+The optional first argument sets the output directory. `STATUSLINE_BINARY`, `XVFB`, and `XTERM` can point to alternate executable paths. The script uses temporary homes, a disposable workspace with a `main` branch marker, a loopback model endpoint, and an isolated X display. It inherits no authentication environment.
+
+## Record real inference
+
+Use an authorized Codex session in a disposable public workspace and configure `model`, `git_branch`, `context_remaining`, `tps`, `average_tps`, and `agent_state`. Verify account details, tokens, and private paths are outside the capture area. Start recording, submit a benign prompt such as “Explain how a bicycle changes gears in eight short paragraphs,” then stop the recording when the footer returns to ready.
+
+On Linux/X11, use `xwininfo` to get the capture rectangle. Replace the dimensions and coordinates below with the footer’s actual bounds. The command records for 12 seconds and uses a 128-color palette to keep the GIF small.
+
+```sh
+ffmpeg -f x11grab -framerate 8 -video_size 860x120 -i "$DISPLAY+40,450" -t 12 \
+  -filter_complex_threads 1 \
+  -filter_complex 'split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none' \
+  -loop 0 codex-statusline-live.gif
+```
+
+On Windows, macOS, or Wayland, use your desktop recorder or OBS to capture the same rectangle as a video. Replace the X11 input above with `-i recording.mp4` and retain the palette filter. Review the first and last frames and the transition between them before committing an asset.
+
+## 录制说明
+
+空闲截图由 Codex 的真实快照和 Rust Provider 直接生成。样式截图和 GIF 在真实的 Codex TUI 中经过 Rust Provider 渲染，速度与 Agent 状态来自按官方 MCP 格式回放的测试快照。部分 Codex 版本的底栏会把 Column 布局截成一行。
+
+在 Linux 上安装 Codex CLI 0.171.0 或更新版本、Node.js 18+、Xvfb、xterm、xwininfo、ImageMagick、FFmpeg 和 Nerd Font，再从仓库根目录运行上面的构建和录制命令。可用第一个参数改输出目录，用 `STATUSLINE_BINARY`、`XVFB`、`XTERM` 指定程序位置。脚本使用临时 Codex 配置、空工作区、回环模型端点和独立 X 显示，不继承认证环境。
+
+要录真实推理，请在有授权的 Codex 会话中使用公开测试工作区，开启 `model`、`git_branch`、`context_remaining`、`tps`、`average_tps` 和 `agent_state`。用 `xwininfo` 确定底栏坐标，替换上面 FFmpeg 命令的尺寸与位置，开始录制后发送普通提示词，例如“用八个简短段落介绍自行车如何换挡”。在 Agent 回到就绪后结束录制。Windows、macOS 或 Wayland 可以先用系统录屏或 OBS，再用 `-i recording.mp4` 转成 GIF。提交前检查整个录制范围内没有账号、令牌或私有路径。
