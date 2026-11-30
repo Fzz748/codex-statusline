@@ -34,6 +34,85 @@ enum Layout {
     Plain,
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Theme {
+    #[default]
+    Twilight,
+    Classic,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PowerlineStyle {
+    #[default]
+    Slant,
+    Rounded,
+    Angled,
+    Flat,
+}
+
+impl PowerlineStyle {
+    fn glyphs(self) -> (Option<&'static str>, Option<&'static str>) {
+        match self {
+            Self::Rounded => (Some("\u{e0b6}"), Some("\u{e0b4}")),
+            Self::Angled => (None, Some("\u{e0b0}")),
+            Self::Slant => (Some("\u{e0ba}"), Some("\u{e0bc}")),
+            Self::Flat => (None, None),
+        }
+    }
+}
+
+const TWILIGHT_STOPS: [[u32; 3]; 4] = [
+    [0x4E3357, 0xF8E6FF, 0xD8B4E2],
+    [0x633855, 0xFFE4EF, 0xF0ABCB],
+    [0x754251, 0xFFECE4, 0xF7B9A8],
+    [0x80514C, 0xFFF3E0, 0xFCD2A9],
+];
+
+struct PowerlinePalette {
+    background: String,
+    foreground: String,
+    muted: String,
+}
+
+impl Theme {
+    fn palette(self, field: Field, index: usize, count: usize) -> PowerlinePalette {
+        let [background, foreground, muted] = match self {
+            Self::Twilight => twilight_colors(index, count),
+            Self::Classic => field.classic_colors().map(str::to_owned),
+        };
+        PowerlinePalette {
+            background,
+            foreground,
+            muted,
+        }
+    }
+}
+
+fn twilight_colors(index: usize, count: usize) -> [String; 3] {
+    let position = index as f64 * 3.0 / count.saturating_sub(1).max(1) as f64;
+    let start = (position as usize).min(TWILIGHT_STOPS.len() - 2);
+    let fraction = position - start as f64;
+    std::array::from_fn(|i| {
+        let from = TWILIGHT_STOPS[start][i];
+        let to = TWILIGHT_STOPS[start + 1][i];
+        let channel = |shift: u32| {
+            let start = ((from >> shift) & 0xff) as f64;
+            let end = ((to >> shift) & 0xff) as f64;
+            (start + (end - start) * fraction).round() as u8
+        };
+        format!("#{:02X}{:02X}{:02X}", channel(16), channel(8), channel(0))
+    })
+}
+
+enum PowerlineValue {
+    Text(String),
+    Context(f64),
+    Tps(f64),
+    Missing,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     Model,
@@ -65,6 +144,8 @@ pub struct Config {
     gap: u8,
     wrap: bool,
     show_missing: bool,
+    theme: Theme,
+    powerline_style: PowerlineStyle,
     powerline_glyphs: bool,
 }
 
@@ -97,7 +178,9 @@ impl Default for Config {
             gap: 2,
             wrap: true,
             show_missing: true,
-            powerline_glyphs: false,
+            theme: Theme::default(),
+            powerline_style: PowerlineStyle::default(),
+            powerline_glyphs: true,
         }
     }
 }
@@ -117,22 +200,17 @@ impl Config {
                 fields.push(field);
             }
         }
+        if powerline {
+            return self.render_powerline(fields, &snapshot, &rates);
+        }
         let rendered: Vec<_> = fields
             .into_iter()
             .filter_map(|field| {
-                let value = field
-                    .value(&snapshot, &rates, powerline)
-                    .map(|value| display_text(&value))
-                    .filter(|value| !value.is_empty())
-                    .or_else(|| {
-                        (self.show_missing && field != Field::GitBranch).then(|| "—".to_owned())
-                    })?;
-                let label = field.label(strip || powerline);
-                let text = if powerline && field == Field::Tps {
-                    format!("{value} tok/s")
-                } else if powerline && matches!(field, Field::Model | Field::GitBranch) {
-                    compact_name(value)
-                } else if label.is_empty() {
+                let value = field.value(&snapshot, &rates).or_else(|| {
+                    (self.show_missing && field != Field::GitBranch).then(|| "—".to_owned())
+                })?;
+                let label = field.label(strip);
+                let text = if label.is_empty() {
                     value
                 } else {
                     format!("{label} {value}")
@@ -143,9 +221,6 @@ impl Config {
 
         if rendered.is_empty() {
             return Value::Null;
-        }
-        if powerline {
-            return self.render_powerline(&rendered);
         }
         let gap = self.gap.min(8);
         if strip {
@@ -161,7 +236,7 @@ impl Config {
             .into_iter()
             .map(|(field, label)| {
                 // Separate nodes preserve the authored gap even when a field has no color.
-                text(&label, self.color(field, field.default_color()))
+                text(&label, self.color(field, field.default_color()), None)
             })
             .collect();
 
@@ -181,7 +256,7 @@ impl Config {
         json!({"type":"row","props":{"gap":gap,"wrap":wrap},"children":children})
     }
 
-    fn color(&self, field: Field, default: &'static str) -> Option<&str> {
+    fn color<'a>(&'a self, field: Field, default: &'a str) -> Option<&'a str> {
         if !self.use_colors {
             return None;
         }
@@ -192,31 +267,149 @@ impl Config {
         }
     }
 
-    fn render_powerline(&self, fields: &[(Field, String)]) -> Value {
-        let separator = if self.powerline_glyphs {
-            "\u{e0b0}"
+    fn render_powerline(
+        &self,
+        fields: Vec<Field>,
+        snapshot: &Snapshot<'_>,
+        rates: &Rates,
+    ) -> Value {
+        let visible: Vec<_> = fields
+            .into_iter()
+            .filter_map(|field| {
+                let value = match field {
+                    Field::ContextRemaining => {
+                        snapshot.context_remaining().map(PowerlineValue::Context)
+                    }
+                    Field::Tps => rates.recent.map(PowerlineValue::Tps),
+                    _ => field.value(snapshot, rates).map(PowerlineValue::Text),
+                };
+                let value = value.or_else(|| {
+                    (self.show_missing && field != Field::GitBranch)
+                        .then_some(PowerlineValue::Missing)
+                })?;
+                Some((field, value))
+            })
+            .collect();
+        if visible.is_empty() {
+            return Value::Null;
+        }
+
+        let palettes: Vec<_> = visible
+            .iter()
+            .enumerate()
+            .map(|(index, (field, _))| self.theme.palette(*field, index, visible.len()))
+            .collect();
+        let (left_glyph, right_glyph) = if self.use_colors && self.powerline_glyphs {
+            self.powerline_style.glyphs()
         } else {
-            "▶"
+            (None, None)
         };
-        let mut segments = Vec::with_capacity(fields.len() * 2);
-        for (index, (field, label)) in fields.iter().enumerate() {
-            let (background, foreground) = field.powerline_colors();
-            let padded = format!("\u{a0}{label}\u{a0}");
-            let background = self.use_colors.then_some(background);
-            segments.push(json!({
-                "type":"row", "props":{"gap":0,"wrap":"nowrap","background":background},
-                "children":[text(&padded, self.color(*field, foreground))]
-            }));
-            let next_background = fields
-                .get(index + 1)
-                .map(|(field, _)| field.powerline_colors().0);
-            let next_background = next_background.filter(|_| self.use_colors);
-            segments.push(json!({
-                "type":"row", "props":{"gap":0,"wrap":"nowrap","background":next_background},
-                "children":[text(separator, background)]
-            }));
+        let mut segments = Vec::new();
+        if let Some(glyph) = left_glyph {
+            segments.push(segment_row(
+                None,
+                vec![text(glyph, Some(&palettes[0].background), None)],
+            ));
+        }
+        for (index, ((field, value), palette)) in visible.into_iter().zip(&palettes).enumerate() {
+            let content = self.powerline_content(field, value, palette);
+            if self.use_colors {
+                // Rounded and slant caps already fill one column at each end.
+                let mut children = Vec::with_capacity(3);
+                if index > 0 || left_glyph.is_none() {
+                    children.push(json!("\u{a0}"));
+                }
+                children.push(inline_text(content));
+                if left_glyph.is_none() {
+                    children.push(json!("\u{a0}"));
+                }
+                segments.push(segment_row(Some(&palette.background), children));
+                if let Some(glyph) = right_glyph {
+                    let next_background = palettes
+                        .get(index + 1)
+                        .map(|palette| palette.background.as_str());
+                    segments.push(segment_row(
+                        next_background,
+                        vec![text(glyph, Some(&palette.background), None)],
+                    ));
+                }
+            } else {
+                // Assemble a single text run so Codex preserves the spaces at each dot.
+                if index > 0 {
+                    segments.push(json!(" · "));
+                }
+                segments.extend(content);
+            }
+        }
+        if !self.use_colors {
+            segments = vec![inline_text(segments)];
         }
         json!({"type":"row","props":{"gap":0,"wrap":"nowrap"},"children":segments})
+    }
+
+    fn powerline_content(
+        &self,
+        field: Field,
+        value: PowerlineValue,
+        palette: &PowerlinePalette,
+    ) -> Vec<Value> {
+        const BOLD: Option<&str> = Some("bold");
+        let muted = self.use_colors.then_some(palette.muted.as_str());
+        let foreground = self.color(field, &palette.foreground);
+        match value {
+            PowerlineValue::Context(remaining) => {
+                let color = self.color(field, context_color(remaining));
+                let empty_color = self.use_colors.then_some("#9B6A75");
+                let filled = (remaining * 5.0 / 100.0).round() as usize;
+                let mut bar = Vec::new();
+                if filled > 0 {
+                    bar.push(text(&"━".repeat(filled), color, None));
+                }
+                if filled < 5 {
+                    bar.push(text(&"─".repeat(5 - filled), empty_color, None));
+                }
+                bar.push(json!(" "));
+                bar.push(text(&percentage(remaining), color, BOLD));
+                bar
+            }
+            PowerlineValue::Tps(value) if value > 0.0 => vec![
+                text(&format!("{value:.1}"), foreground, BOLD),
+                text("\u{a0}tok/s", muted, None),
+            ],
+            PowerlineValue::Tps(value) => {
+                vec![text(&format!("{value:.1}\u{a0}tok/s"), muted, None)]
+            }
+            PowerlineValue::Missing if field == Field::ContextRemaining => {
+                vec![text("ctx —", muted, None)]
+            }
+            PowerlineValue::Missing if field == Field::Tps => {
+                vec![text("—\u{a0}tok/s", muted, None)]
+            }
+            PowerlineValue::Text(value) if matches!(field, Field::Model | Field::GitBranch) => {
+                let (prefix, weight) = match field {
+                    Field::Model => ("✦ ", BOLD),
+                    _ if self.powerline_glyphs => ("\u{e0a0} ", None),
+                    _ => ("⎇ ", None),
+                };
+                vec![
+                    text(prefix, muted, None),
+                    text(&compact_name(value), foreground, weight),
+                ]
+            }
+            PowerlineValue::Text(_) | PowerlineValue::Missing => {
+                let (value, weight) = match value {
+                    PowerlineValue::Text(value) => (value, field.is_numeric().then_some("bold")),
+                    _ => ("—".to_owned(), None),
+                };
+                let mut children = Vec::new();
+                let label = field.label(true);
+                if !label.is_empty() {
+                    children.push(text(&format!("{label} "), muted, None));
+                }
+                children.push(text(&value, foreground, weight));
+                children
+            }
+        }
     }
 
     fn render_strip(&self, fields: &[(Field, String)], gap: u8) -> Value {
@@ -227,12 +420,12 @@ impl Config {
                 let accent = self.use_colors.then_some(accent);
                 // Codex collapses ASCII space at text edges. A nonbreaking space
                 // keeps one terminal column of padding against the panel boundary.
-                let mut children = vec![text("▏", accent), json!("\u{a0}")];
+                let mut children = vec![text("▏", accent, None), json!("\u{a0}")];
                 for (index, (field, label)) in panel.iter().enumerate() {
                     if index > 0 {
-                        children.push(text(" · ", accent));
+                        children.push(text(" · ", accent, None));
                     }
-                    children.push(text(label, self.color(*field, foreground)));
+                    children.push(text(label, self.color(*field, foreground), None));
                 }
                 children.push(json!("\u{a0}"));
                 let background = self.use_colors.then_some(background);
@@ -279,16 +472,23 @@ impl Field {
         }
     }
 
-    fn powerline_colors(self) -> (&'static str, &'static str) {
+    fn classic_colors(self) -> [&'static str; 3] {
         match self {
-            Self::GitBranch => ("#444444", "#EEEEEE"),
+            Self::GitBranch => ["#444444", "#EEEEEE", "#BBBBBB"],
             _ => match self.section() {
-                Section::Model => ("#5F87AF", "#101820"),
-                Section::Throughput => ("#D7AF5F", "#221805"),
-                Section::Limits => ("#AFD787", "#1C2616"),
-                Section::Agent => ("#AF87AF", "#211626"),
+                Section::Model => ["#5F87AF", "#101820", "#23384A"],
+                Section::Throughput => ["#D7AF5F", "#221805", "#594310"],
+                Section::Limits => ["#AFD787", "#1C2616", "#324021"],
+                Section::Agent => ["#AF87AF", "#211626", "#462D4A"],
             },
         }
+    }
+
+    fn is_numeric(self) -> bool {
+        matches!(
+            self,
+            Self::AverageTps | Self::OutputTokens | Self::FiveHourLimit | Self::WeeklyLimit
+        )
     }
 
     fn default_color(self) -> &'static str {
@@ -304,8 +504,8 @@ impl Field {
         }
     }
 
-    fn value(self, snapshot: &Snapshot<'_>, rates: &Rates, powerline: bool) -> Option<String> {
-        match self {
+    fn value(self, snapshot: &Snapshot<'_>, rates: &Rates) -> Option<String> {
+        let value = match self {
             Self::Model => Some(snapshot.model().to_owned()),
             Self::GitBranch => snapshot.cwd().and_then(git::branch),
             Self::Provider => snapshot.provider().map(str::to_owned),
@@ -313,25 +513,25 @@ impl Field {
             Self::Tps => rates.recent.map(|value| format!("{value:.1}")),
             Self::AverageTps => rates.average.map(|value| format!("{value:.1}")),
             Self::OutputTokens => snapshot.output_tokens().map(|value| value.to_string()),
-            Self::ContextRemaining if powerline => snapshot.context_remaining().map(context_bar),
             Self::ContextRemaining => snapshot.context_remaining().map(percentage),
             Self::FiveHourLimit => snapshot.limit_remaining(Period::FiveHour).map(percentage),
             Self::WeeklyLimit => snapshot.limit_remaining(Period::Weekly).map(percentage),
             Self::AgentState => snapshot.agent().map(str::to_owned),
             Self::Unknown => None,
-        }
+        }?;
+        let value = display_text(&value);
+        (!value.is_empty()).then_some(value)
     }
 }
 
-fn context_bar(remaining: f64) -> String {
-    const CELLS: usize = 8;
-    let filled = (remaining * CELLS as f64 / 100.0).round() as usize;
-    format!(
-        "{}{} {} left",
-        "█".repeat(filled),
-        "░".repeat(CELLS - filled),
-        percentage(remaining)
-    )
+fn context_color(remaining: f64) -> &'static str {
+    if remaining > 35.0 {
+        "#A6E3A1"
+    } else if remaining > 15.0 {
+        "#F9E2AF"
+    } else {
+        "#F38BA8"
+    }
 }
 
 fn compact_name(value: String) -> String {
@@ -342,11 +542,27 @@ fn compact_name(value: String) -> String {
     }
 }
 
-fn text(value: &str, color: Option<&str>) -> Value {
-    match color {
-        Some(color) => json!({"type":"text","props":{"color":color},"children":[value]}),
-        None => json!({"type":"text","children":[value]}),
+fn text(value: &str, color: Option<&str>, weight: Option<&str>) -> Value {
+    let mut props = serde_json::Map::new();
+    if let Some(color) = color {
+        props.insert("color".to_owned(), json!(color));
     }
+    if let Some(weight) = weight {
+        props.insert("weight".to_owned(), json!(weight));
+    }
+    if props.is_empty() {
+        json!({"type":"text","children":[value]})
+    } else {
+        json!({"type":"text","props":props,"children":[value]})
+    }
+}
+
+fn segment_row(background: Option<&str>, children: Vec<Value>) -> Value {
+    json!({"type":"row","props":{"gap":0,"wrap":"nowrap","background":background},"children":children})
+}
+
+fn inline_text(children: Vec<Value>) -> Value {
+    json!({"type":"text","children":children})
 }
 
 fn percentage(value: f64) -> String {
@@ -421,37 +637,238 @@ mod tests {
     }
 
     #[test]
-    fn powerline_bridges_backgrounds_and_offers_patched_font_glyphs() {
-        let config: Config = serde_json::from_value(json!({"powerline_glyphs":true})).unwrap();
+    fn capped_powerline_bridges_visible_segments_with_tight_padding() {
         let data = json!({"thread":{"model":{"display_name":"Example"},
             "usage":{"context":{"used_percentage":75}}}});
+        for (settings, left, right) in [
+            (json!({}), "\u{e0ba}", "\u{e0bc}"),
+            (json!({"powerline_style":"rounded"}), "\u{e0b6}", "\u{e0b4}"),
+        ] {
+            let config: Config = serde_json::from_value(settings).unwrap();
+            let tree = config.render(
+                Snapshot::new(&data),
+                Rates {
+                    recent: Some(30.0),
+                    average: None,
+                },
+            );
+            let children = tree["children"].as_array().unwrap();
+            assert_eq!(children.len(), 7);
+            assert_eq!(
+                children[0],
+                segment_row(None, vec![text(left, Some("#4E3357"), None)])
+            );
+            for (index, segment) in children.iter().enumerate().skip(1).step_by(2) {
+                let body = segment["children"].as_array().unwrap();
+                if index == 1 {
+                    assert_eq!(body.len(), 1);
+                } else {
+                    assert_eq!(body.len(), 2);
+                    assert_eq!(body[0], "\u{a0}");
+                }
+                assert_eq!(body.last().unwrap()["type"], "text");
+                let bridge = &children[index + 1];
+                assert_eq!(bridge["children"][0]["children"][0], right);
+                assert_eq!(
+                    bridge["children"][0]["props"]["color"],
+                    segment["props"]["background"]
+                );
+                let next = children.get(index + 2).unwrap_or(&Value::Null);
+                assert_eq!(bridge["props"]["background"], next["props"]["background"]);
+            }
+            assert_eq!(
+                children[1]["children"][0]["children"],
+                json!([
+                    text("✦ ", Some("#D8B4E2"), None),
+                    text("Example", Some("#F8E6FF"), Some("bold"))
+                ])
+            );
+            assert_eq!(
+                children[5]["children"][1]["children"],
+                json!([
+                    text("30.0", Some("#FFF3E0"), Some("bold")),
+                    text("\u{a0}tok/s", Some("#FCD2A9"), None)
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn branch_icon_follows_the_powerline_glyph_setting() {
+        let palette = Theme::Twilight.palette(Field::GitBranch, 0, 1);
+        for (powerline_glyphs, icon) in [(true, "\u{e0a0} "), (false, "⎇ ")] {
+            let config = Config {
+                powerline_glyphs,
+                ..Config::default()
+            };
+            assert_eq!(
+                config.powerline_content(
+                    Field::GitBranch,
+                    PowerlineValue::Text("main".into()),
+                    &palette
+                ),
+                [
+                    text(icon, Some("#D8B4E2"), None),
+                    text("main", Some("#F8E6FF"), None)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn twilight_interpolates_each_srgb_channel_by_visible_segment_count() {
+        let anchor_colors = [
+            ["#4E3357", "#F8E6FF", "#D8B4E2"],
+            ["#633855", "#FFE4EF", "#F0ABCB"],
+            ["#754251", "#FFECE4", "#F7B9A8"],
+            ["#80514C", "#FFF3E0", "#FCD2A9"],
+        ];
+        assert_eq!(twilight_colors(0, 1), anchor_colors[0]);
+        for (index, colors) in anchor_colors.into_iter().enumerate() {
+            assert_eq!(twilight_colors(index, 4), colors);
+        }
+        assert_eq!(twilight_colors(1, 3), ["#6C3D53", "#FFE8EA", "#F4B2BA"]);
+        for count in 2..=11 {
+            assert_eq!(twilight_colors(0, count), anchor_colors[0]);
+            assert_eq!(twilight_colors(count - 1, count), anchor_colors[3]);
+            for index in 1..count {
+                assert_ne!(
+                    twilight_colors(index - 1, count)[0],
+                    twilight_colors(index, count)[0]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn context_bar_tracks_thresholds_and_honors_a_color_override() {
+        for (remaining, active_color, filled) in [
+            (100, "#A6E3A1", 5),
+            (36, "#A6E3A1", 2),
+            (35, "#F9E2AF", 2),
+            (16, "#F9E2AF", 1),
+            (15, "#F38BA8", 1),
+            (0, "#F38BA8", 0),
+        ] {
+            let config: Config =
+                serde_json::from_value(json!({"fields":["context_remaining"]})).unwrap();
+            let data = json!({"thread":{"usage":{"context":{"used_percentage":100-remaining}}}});
+            let tree = config.render(Snapshot::new(&data), Rates::default());
+            let mut expected = Vec::new();
+            if filled > 0 {
+                expected.push(text(&"━".repeat(filled), Some(active_color), None));
+            }
+            if filled < 5 {
+                expected.push(text(&"─".repeat(5 - filled), Some("#9B6A75"), None));
+            }
+            expected.push(json!(" "));
+            expected.push(text(
+                &format!("{remaining}%"),
+                Some(active_color),
+                Some("bold"),
+            ));
+            assert_eq!(
+                tree["children"][1]["children"][0]["children"],
+                json!(expected)
+            );
+        }
+        let config: Config = serde_json::from_value(json!({
+            "fields":["context_remaining"], "colors":{"context_remaining":"#ABCDEF"}
+        }))
+        .unwrap();
+        let data = json!({"thread":{"usage":{"context":{"used_percentage":60}}}});
+        let tree = config.render(Snapshot::new(&data), Rates::default());
+        let children = &tree["children"][1]["children"][0]["children"];
+        assert_eq!(children[0], text("━━", Some("#ABCDEF"), None));
+        assert_eq!(children[1], text("───", Some("#9B6A75"), None));
+        assert_eq!(children[3], text("40%", Some("#ABCDEF"), Some("bold")));
+    }
+
+    #[test]
+    fn powerline_without_glyphs_and_flat_style_join_plain_color_segments() {
+        for settings in [
+            json!({"powerline_glyphs":false}),
+            json!({"powerline_style":"flat"}),
+        ] {
+            let config: Config = serde_json::from_value(settings).unwrap();
+            let tree = config.render(Snapshot::new(&Value::Null), Rates::default());
+            assert_eq!(tree["props"], json!({"gap":0,"wrap":"nowrap"}));
+            let segments = tree["children"].as_array().unwrap();
+            assert_eq!(segments.len(), 3);
+            assert_eq!(segments[0]["props"]["background"], "#4E3357");
+            assert_eq!(segments[1]["props"]["background"], "#6C3D53");
+            assert_eq!(segments[2]["props"]["background"], "#80514C");
+            for segment in segments {
+                let children = segment["children"].as_array().unwrap();
+                assert_eq!(children.len(), 3);
+                assert_eq!(children[0], "\u{a0}");
+                assert_eq!(children[2], "\u{a0}");
+            }
+        }
+    }
+
+    #[test]
+    fn colorless_powerline_uses_spaced_dots_and_has_no_color_or_powerline_glyphs() {
+        let config: Config = serde_json::from_value(json!({
+            "use_colors":false, "colors":{"model":"red","context_remaining":"green"}
+        }))
+        .unwrap();
+        let tree = config.render(Snapshot::new(&Value::Null), Rates::default());
+        assert_eq!(
+            tree["children"],
+            json!([inline_text(vec![
+                text("✦ ", None, None),
+                text("Codex", None, Some("bold")),
+                json!(" · "),
+                text("ctx —", None, None),
+                json!(" · "),
+                text("—\u{a0}tok/s", None, None)
+            ])])
+        );
+        let serialized = tree.to_string();
+        assert!(!serialized.contains("color"));
+        assert!(!serialized.contains("background"));
+        assert!(!serialized.contains([
+            '\u{e0ba}', '\u{e0bc}', '\u{e0b6}', '\u{e0b4}', '\u{e0b0}', '▶'
+        ]));
+    }
+
+    #[test]
+    fn classic_angled_keeps_original_colors_and_muted_idle_tps() {
+        let config: Config = serde_json::from_value(json!({
+            "theme":"classic", "powerline_style":"angled", "fields":["model","tps"],
+            "colors":{"model":"#ABCDEF"}
+        }))
+        .unwrap();
         let tree = config.render(
-            Snapshot::new(&data),
+            Snapshot::new(&Value::Null),
             Rates {
-                recent: Some(30.0),
+                recent: Some(0.0),
                 average: None,
             },
         );
         let children = tree["children"].as_array().unwrap();
-        assert_eq!(children.len(), 6);
-        assert_eq!(children[1]["children"][0]["children"][0], "\u{e0b0}");
+        assert_eq!(children.len(), 4);
+        assert_eq!(children[0]["props"]["background"], "#5F87AF");
         assert_eq!(
-            children[1]["children"][0]["props"]["color"],
-            children[0]["props"]["background"]
+            children[0]["children"][1]["children"][1],
+            text("Codex", Some("#ABCDEF"), Some("bold"))
         );
         assert_eq!(
-            children[1]["props"]["background"],
-            children[2]["props"]["background"]
+            children[1],
+            segment_row(
+                Some("#D7AF5F"),
+                vec![text("\u{e0b0}", Some("#5F87AF"), None)]
+            )
         );
         assert_eq!(
-            children[2]["children"][0]["children"][0],
-            "\u{a0}Ctx ██░░░░░░ 25% left\u{a0}"
+            children[2]["children"][1]["children"],
+            json!([text("0.0\u{a0}tok/s", Some("#594310"), None)])
         );
         assert_eq!(
-            children[4]["children"][0]["children"][0],
-            "\u{a0}30.0 tok/s\u{a0}"
+            children[3],
+            segment_row(None, vec![text("\u{e0b0}", Some("#D7AF5F"), None)])
         );
-        assert_eq!(children[5]["props"]["background"], Value::Null);
     }
 
     #[test]

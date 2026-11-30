@@ -10,6 +10,8 @@
   "wrap": true,
   "use_colors": true,
   "show_missing": true,
-  "powerline_glyphs": false,
+  "theme": "twilight",
+  "powerline_style": "slant",
+  "powerline_glyphs": true,
   "colors": {}
 }

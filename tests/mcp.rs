@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -51,18 +52,57 @@ fn footer(reply: &Value) -> Value {
     serde_json::from_str(contents[0]["text"].as_str().unwrap()).unwrap()
 }
 
-fn powerline_labels(tree: &Value) -> Vec<&str> {
+fn powerline_labels(tree: &Value) -> Vec<String> {
     tree["children"]
         .as_array()
         .unwrap()
         .iter()
+        .skip(1)
         .step_by(2)
-        .map(|child| child["children"][0]["children"][0].as_str().unwrap().trim())
+        .map(|panel| {
+            let content = panel["children"].as_array().unwrap().last().unwrap();
+            content["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|child| {
+                    child
+                        .as_str()
+                        .unwrap_or_else(|| child["children"][0].as_str().unwrap())
+                })
+                .collect()
+        })
         .collect()
+}
+
+fn assert_supported_ui(node: &Value) {
+    if node.is_string() {
+        return;
+    }
+    let props = match node["type"].as_str() {
+        Some("row") => &["gap", "wrap", "background"][..],
+        Some("text") => &["color", "weight"][..],
+        _ => panic!("unsupported UiTree node: {node}"),
+    };
+    if let Some(actual) = node["props"].as_object() {
+        assert!(actual.keys().all(|key| props.contains(&key.as_str())));
+    }
+    for child in node["children"].as_array().unwrap() {
+        assert_supported_ui(child);
+    }
 }
 
 #[test]
 fn official_discovery_methods_and_footer_envelope() {
+    let workspace =
+        std::env::temp_dir().join(format!("codex-statusline-mcp-{}", std::process::id()));
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(workspace.join(".git")).unwrap();
+    fs::write(
+        workspace.join(".git/HEAD"),
+        "ref: refs/heads/release/twilight\n",
+    )
+    .unwrap();
     let replies = exchange([
         request(json!("init"), "initialize", json!({"protocolVersion":"2025-06-18"})),
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
@@ -83,9 +123,11 @@ fn official_discovery_methods_and_footer_envelope() {
                 "secondary_limit":{"window_minutes":10080,"used_percent":30.5}
             }]}
         })),
-        read(7, json!({"thread":{"id":"b","model":{"display_name":"Different","provider":"other"}}})),
+        read(7, json!({"thread":{"id":"b","model":{"display_name":"Different","provider":"other"},
+            "workspace":{"cwd":&workspace}}})),
         read(8, json!({"thread":{"id":"a","model":{"display_name":"GPT Test"}}})),
     ].into_iter().map(|message| message.to_string()));
+    fs::remove_dir_all(workspace).unwrap();
     assert_eq!(replies.len(), 9);
     assert_eq!(replies[0]["id"], "init");
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
@@ -113,25 +155,53 @@ fn official_discovery_methods_and_footer_envelope() {
     assert_eq!(replies[5]["result"]["resourceTemplates"], json!([]));
 
     let tree = footer(&replies[6]);
+    assert_supported_ui(&tree);
     assert_eq!(tree["type"], "row");
     assert_eq!(tree["props"], json!({"gap":0,"wrap":"nowrap"}));
     let panels = tree["children"].as_array().unwrap();
-    assert_eq!(panels.len(), 6);
+    assert_eq!(panels.len(), 7);
+    assert_eq!(panels[0]["props"]["background"], Value::Null);
+    assert_eq!(panels[0]["children"][0]["children"][0], "\u{e0ba}");
+    assert_eq!(panels[0]["children"][0]["props"]["color"], "#4E3357");
+    let first = panels[1]["children"].as_array().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["type"], "text");
+    for panel in panels.iter().skip(3).step_by(2) {
+        let content = panel["children"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0], "\u{a0}");
+        assert_eq!(content[1]["type"], "text");
+    }
     let backgrounds: Vec<_> = panels
         .iter()
+        .skip(1)
         .step_by(2)
         .map(|panel| panel["props"]["background"].as_str().unwrap())
         .collect();
-    assert!(backgrounds.iter().all(|color| color.starts_with('#')));
-    assert!(backgrounds.windows(2).all(|pair| pair[0] != pair[1]));
+    assert_eq!(backgrounds, ["#4E3357", "#6C3D53", "#80514C"]);
+    for bridge in panels.iter().skip(2).step_by(2) {
+        assert_eq!(bridge["children"][0]["children"][0], "\u{e0bc}");
+    }
+    assert_eq!(
+        panels[3]["children"][1]["children"][0]["props"]["color"],
+        "#A6E3A1"
+    );
     assert_eq!(
         powerline_labels(&tree),
-        ["GPT Test", "Ctx █████░░░ 58% left", "— tok/s",]
+        ["✦ GPT Test", "━━━── 58%", "—\u{a0}tok/s"]
     );
-    assert_eq!(powerline_labels(&footer(&replies[7]))[0], "Different");
+    assert_eq!(
+        powerline_labels(&footer(&replies[7])),
+        [
+            "✦ Different",
+            "\u{e0a0} release/twilight",
+            "ctx —",
+            "—\u{a0}tok/s"
+        ]
+    );
     assert_eq!(
         powerline_labels(&footer(&replies[8])),
-        ["GPT Test", "Ctx —", "— tok/s"]
+        ["✦ GPT Test", "ctx —", "—\u{a0}tok/s"]
     );
 }
 
@@ -165,5 +235,5 @@ fn protocol_errors_preserve_ids_and_allow_following_requests() {
     assert_eq!(replies[6]["id"], 6);
     assert_eq!(replies[8]["id"], Value::Null);
     assert_eq!(replies[9]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(powerline_labels(&footer(&replies[10]))[0], "Codex");
+    assert_eq!(powerline_labels(&footer(&replies[10]))[0], "✦ Codex");
 }
