@@ -1,6 +1,8 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use toml_edit::DocumentMut;
 
@@ -12,10 +14,18 @@ impl TestHome {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("statusline test {}-{time}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        Self(dir)
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir();
+        let pid = std::process::id();
+        loop {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let dir = root.join(format!("statusline test {pid}-{time}-{id}"));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+                Err(err) => panic!("could not create test directory {}: {err}", dir.display()),
+            }
+        }
     }
 }
 
