@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 const URI: &str = "ui://codex-statusline/footer";
@@ -11,7 +12,18 @@ fn request(id: Value, method: &str, params: Value) -> Value {
 }
 
 fn exchange(input: impl IntoIterator<Item = String>) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_codex-statusline"))
+    exchange_with_config(input, None)
+}
+
+fn exchange_with_config(
+    input: impl IntoIterator<Item = String>,
+    config: Option<&Path>,
+) -> Vec<Value> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codex-statusline"));
+    if let Some(config) = config {
+        command.arg("--config").arg(config);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -30,6 +42,50 @@ fn exchange(input: impl IntoIterator<Item = String>) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+#[test]
+fn native_footer_fields_use_snapshot_and_server_local_hostname() {
+    let settings = std::env::temp_dir().join(format!(
+        "codex-statusline-native-fields-{}.json",
+        std::process::id()
+    ));
+    fs::write(&settings, json!({
+        "layout":"plain", "gap":1, "fields":[
+            "model_with_reasoning","fast_mode","daybreak","raw_output","current_dir",
+            "project_name","codex_version","profile","permissions","approval_mode","context_used",
+            "context_window_size","used_tokens","total_input_tokens","total_output_tokens",
+            "run_state","thread_id","thread_name","thread_title","workspace_headline","thread_credits",
+            "estimated_thread_cost","pull_request_number","task_progress","hostname"
+        ]
+    }).to_string()).unwrap();
+    let replies = exchange_with_config([read(1, json!({
+        "app":{"cli_version":"0.171.0","display_mode":"raw","hostname":"client-only.example"},
+        "config":{"profile":"review"},
+        "account":{"workspace":{"headline":"Limited credits"}},
+        "thread":{"id":"r-thread","name":"Remote thread",
+            "workspace":{"cwd":"Z:\\remote\\repo"},
+            "model":{"display_name":"Remote Model","reasoning_level":"high","service_tier":"fast",
+                "service_tier_display_name":"Fast","access_program":"daybreak_blue"},
+            "agent":{"state":"thinking"},
+            "permissions":{"display_name":"Workspace","type":"managed"},
+            "approval":{"policy":"on-request","reviewer":"auto-review"},
+            "usage":{"context":{"context_window_size":2000000,"used_percentage":25,"used_tokens":999},
+                "total":{"total_input_tokens":1250,"cache_read_input_tokens":1000,"output_tokens":60},
+                "cost":{"total_credits":12.4}}
+        }
+    })).to_string()], Some(&settings));
+    fs::remove_file(settings).unwrap();
+    let host = Command::new("hostname").output().unwrap();
+    assert!(host.status.success());
+    let host = String::from_utf8_lossy(&host.stdout);
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let expected = format!(
+        "Remote Model high fast Fast Daybreak on raw output Z:\\remote\\repo 0.171.0 Profile review \
+         Permissions Workspace Approval Approve for me Ctx used 25% Window 2M Used 310 In 1.25K \
+         Out 60 Agent thinking Thread r-thread Remote thread Remote thread Limited credits Credits 12.4 Cost — {host}"
+    );
+    assert_eq!(footer(&replies[0]), expected);
 }
 
 fn read(id: u64, snapshot: Value) -> Value {

@@ -68,16 +68,39 @@ cd codex-statusline
 
 | 配置项 | 作用 |
 | --- | --- |
-| `fields` | 控制显示字段及顺序。还可选 `reasoning`、`provider`、`average_tps`、`output_tokens` 和 `agent_state`；`[]` 表示空底栏。 |
+| `fields` | 控制显示字段及顺序，见[可用字段](#可用字段)和[完整配置示例](config.full.example.json)。`[]` 表示空底栏。 |
 | `layout` | `powerline`（默认）、`strip`、`row`、`column` 或 `plain`。 |
 | `theme` | Powerline 配色：`twilight`（默认暖紫渐变）或 `classic`（经典 256 色）。 |
 | `powerline_style` | `slant`（默认斜切）、`rounded`（圆角）、`angled`（箭头）或 `flat`（平接）。 |
 | `powerline_glyphs` | 切换专用分隔字形。如果显示成方框，把**终端字体**改为兼容 Powerline 的字体或 Nerd Font。 |
 | `use_colors`、`colors` | 开关彩色显示，或按字段覆盖颜色。支持主题色、基本颜色名、`#RRGGBB`，或用 `null` 沿用布局的基础颜色。 |
-| `show_missing` | 控制缺失值显示为横线还是隐藏。 |
+| `show_missing` | 为支持占位的缺失值显示横线。 |
 | `gap`、`wrap` | 调整间距（0–8），以及横排或色带布局是否换行。Powerline 不使用 `gap`。 |
 
 默认开启 `powerline_glyphs`。如果终端字体不支持这些字形，可设为 `false` 保留彩色分段，或设 `"use_colors": false` 改用圆点分隔。想用圆角，把 `powerline_style` 改成 `rounded`。手动注册时可传入 `--config <路径>`，指定一个已存在的配置文件。
+
+## 可用字段
+
+Twilight 斜切默认显示 `model`、`git_branch`、`context_remaining` 和 `tps`。按需把下列 snake_case 字段加入配置。完整示例使用可换行的横排。Powerline 会截短较长的路径、通知和会话标签，并在字段较多时压缩可选字段的排版，以满足 Codex 的 UiTree 节点限制。
+
+| 分类 | 配置字段 |
+| --- | --- |
+| 模型和运行模式 | `model`、`model_with_reasoning`、`reasoning`、`provider`、`fast_mode`、`daybreak`、`raw_output` |
+| 工作区和 Git | `current_dir`、`project_name`、`hostname`、`git_branch`、`branch_changes`、`workspace_headline` |
+| 版本和权限 | `codex_version`、`profile`、`permissions`、`approval_mode` |
+| 用量和额度 | `context_remaining`、`context_used`、`context_window_size`、`used_tokens`、`total_input_tokens`、`output_tokens`、`tps`、`average_tps`、`five_hour_limit`、`weekly_limit` |
+| 会话和计费 | `agent_state`、`thread_id`、`thread_name`、`thread_title`、`thread_credits`、`estimated_thread_cost` |
+
+- `model_with_reasoning` 组合模型和已知的推理等级及服务档位，`fast_mode` 显示当前服务档位。`daybreak_blue` 和 `daybreak_red` 显示 **Daybreak on**，`standard` 显示 **Daybreak off**。快照提供生效的 access program，未暴露侧对话状态。access program 缺失时，Daybreak 的值视为未知。
+- `used_tokens` 是累计输入扣除缓存读取量再加输出，扣减最低为零，结果为零时隐藏。`context_used` 衡量当前窗口的占用。快照报告的输入量、输出量、credits 或美元成本为零时照常显示。
+- `thread_title` 优先显示会话名，无名字时回退到会话 ID。`run_state` 和 `total_output_tokens` 分别是 `agent_state` 和 `output_tokens` 的别名。
+- `git_branch`、`project_name`、`branch_changes`、`raw_output`、`thread_name`、`workspace_headline` 和 `profile` 在缺失时隐藏。其他缺失值可按 `show_missing` 显示横线。credits 和美元成本各自判断是否可用。
+- `current_dir` 显示快照报告的路径。`project_name` 取可访问的本地 Git checkout 根目录名，linked worktree 使用自己的根目录名。`hostname` 取 **app-server 所在主机**的 OS 主机名，远程连接时可能和 TUI 客户端原生底栏显示的主机名不同。
+- `branch_changes` 仅在选中后后台刷新，用本地远程跟踪分支的符号 HEAD（或本地 `main`、`master`）确定默认分支，统计其 merge-base 到 `HEAD` 的已提交行数。结果按工作目录和提交对缓存。工作树、暂存区和未跟踪文件的改动不计入。查询仅使用已有的本地 Git 数据，没有可靠的本地基线时隐藏该字段。
+
+### 0.171.0 快照暂未提供的字段
+
+`pull_request_number` 需要当前分支对应的开放 PR，`task_progress` 需要最新的 `update_plan` 清单计数。当前版本暂未支持这两项。[原生底栏渲染](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/status_surfaces.rs) · [MCP 快照类型](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/references/statusline.d.ts)
 
 ## TPS 怎么算
 

@@ -4,6 +4,8 @@ use std::path::Path;
 pub struct Snapshot<'a> {
     thread: &'a Value,
     account: &'a Value,
+    app: &'a Value,
+    config: &'a Value,
 }
 
 impl<'a> Snapshot<'a> {
@@ -11,6 +13,8 @@ impl<'a> Snapshot<'a> {
         Self {
             thread: &value["thread"],
             account: &value["account"],
+            app: &value["app"],
+            config: &value["config"],
         }
     }
 
@@ -21,14 +25,68 @@ impl<'a> Snapshot<'a> {
     }
 
     pub fn model(&self) -> &'a str {
+        self.model_name().unwrap_or("Codex")
+    }
+
+    fn model_name(&self) -> Option<&'a str> {
         nonempty(&self.thread["model"]["display_name"])
             .or_else(|| nonempty(&self.thread["model"]["id"]))
-            .unwrap_or("Codex")
+    }
+
+    pub fn model_with_reasoning(&self) -> Option<String> {
+        let mut label = self.model_name()?.to_owned();
+        let reasoning = self
+            .reasoning()
+            .map(|effort| if effort == "none" { "default" } else { effort });
+        let tier = nonempty(&self.thread["model"]["service_tier_display_name"])
+            .or_else(|| self.service_tier().filter(|tier| *tier != "Standard"));
+        for part in [reasoning, tier].into_iter().flatten() {
+            label.push(' ');
+            label.push_str(&part.to_lowercase());
+        }
+        Some(label)
+    }
+
+    pub fn service_tier(&self) -> Option<&'a str> {
+        let model = &self.thread["model"];
+        nonempty(&model["service_tier_display_name"]).or_else(|| {
+            match nonempty(&model["service_tier"])? {
+                "normal" | "standard" | "default" => Some("Standard"),
+                "fast" | "priority" => Some("Fast"),
+                "flex" => Some("Flex"),
+                other => Some(other),
+            }
+        })
+    }
+
+    pub fn daybreak(&self) -> Option<&'static str> {
+        match self.thread["model"]["access_program"].as_str()? {
+            "daybreak_blue" | "daybreak_red" => Some("Daybreak on"),
+            "standard" => Some("Daybreak off"),
+            _ => None,
+        }
+    }
+
+    pub fn raw_output(&self) -> Option<&'static str> {
+        (self.app["display_mode"] == "raw").then_some("raw output")
+    }
+
+    pub fn cli_version(&self) -> Option<&'a str> {
+        nonempty(&self.app["cli_version"])
+    }
+
+    pub fn profile(&self) -> Option<&'a str> {
+        nonempty(&self.config["profile"])
+    }
+
+    pub fn current_dir(&self) -> Option<&'a str> {
+        self.thread["workspace"]["cwd"]
+            .as_str()
+            .filter(|path| !path.is_empty())
     }
 
     pub fn cwd(&self) -> Option<&'a Path> {
-        self.thread["workspace"]["cwd"]
-            .as_str()
+        self.current_dir()
             .map(Path::new)
             .filter(|path| path.is_absolute())
     }
@@ -45,18 +103,85 @@ impl<'a> Snapshot<'a> {
         nonempty(&self.thread["agent"]["state"])
     }
 
+    pub fn thread_name(&self) -> Option<&'a str> {
+        nonempty(&self.thread["name"])
+    }
+
+    pub fn workspace_headline(&self) -> Option<&'a str> {
+        nonempty(&self.account["workspace"]["headline"])
+    }
+
+    pub fn permissions(&self) -> Option<&'a str> {
+        let permissions = &self.thread["permissions"];
+        nonempty(&permissions["display_name"])
+            .or_else(|| nonempty(&permissions["profile_id"]).filter(|id| !id.starts_with(':')))
+            .or_else(|| match permissions["type"].as_str()? {
+                "disabled" => Some("Full Access"),
+                "managed" => Some("Managed sandbox"),
+                "external" => Some("External sandbox"),
+                _ => None,
+            })
+    }
+
+    pub fn approval_mode(&self) -> Option<&'a str> {
+        let approval = &self.thread["approval"];
+        match nonempty(&approval["policy"])? {
+            "on-request" => Some(match approval["reviewer"].as_str() {
+                Some("auto-review") => "Approve for me",
+                Some("user") => "Ask for approval",
+                _ => "on-request",
+            }),
+            policy => Some(policy),
+        }
+    }
+
+    pub fn input_tokens(&self) -> Option<u64> {
+        self.thread["usage"]["total"]["total_input_tokens"].as_u64()
+    }
+
     pub fn output_tokens(&self) -> Option<u64> {
         self.thread["usage"]["total"]["output_tokens"].as_u64()
     }
 
-    pub fn context_remaining(&self) -> Option<f64> {
+    pub fn used_tokens(&self) -> Option<u64> {
+        let cached = self.thread["usage"]["total"]["cache_read_input_tokens"].as_u64()?;
+        Some(
+            self.input_tokens()?
+                .saturating_sub(cached)
+                .saturating_add(self.output_tokens()?),
+        )
+    }
+
+    pub fn context_window_size(&self) -> Option<u64> {
+        self.thread["usage"]["context"]["context_window_size"].as_u64()
+    }
+
+    pub fn context_used(&self) -> Option<f64> {
         let context = &self.thread["usage"]["context"];
         let used = context["used_percentage"].as_f64().or_else(|| {
-            let window = context["context_window_size"].as_u64()?;
+            let window = self.context_window_size()?;
             let tokens = context["used_tokens"].as_u64()?;
             (window > 0).then(|| 100.0 * tokens as f64 / window as f64)
         })?;
-        Some(remaining(used))
+        Some(used.clamp(0.0, 100.0))
+    }
+
+    pub fn context_remaining(&self) -> Option<f64> {
+        self.context_used().map(remaining)
+    }
+
+    pub fn thread_credits(&self) -> Option<f64> {
+        self.cost("total_credits")
+    }
+
+    pub fn thread_cost(&self) -> Option<f64> {
+        self.cost("total_cost_usd")
+    }
+
+    fn cost(&self, key: &str) -> Option<f64> {
+        self.thread["usage"]["cost"][key]
+            .as_f64()
+            .filter(|cost| *cost >= 0.0)
     }
 
     pub fn limit_remaining(&self, period: Period) -> Option<f64> {
@@ -121,6 +246,35 @@ mod tests {
         assert_eq!(snapshot.output_tokens(), None);
         assert_eq!(snapshot.context_remaining(), Some(75.0));
         assert_eq!(snapshot.limit_remaining(Period::FiveHour), None);
+    }
+
+    #[test]
+    fn daybreak_maps_only_explicit_access_programs() {
+        for (value, expected) in [
+            (json!("daybreak_blue"), Some("Daybreak on")),
+            (json!("daybreak_red"), Some("Daybreak on")),
+            (json!("standard"), Some("Daybreak off")),
+            (json!(null), None),
+            (json!("future_program"), None),
+        ] {
+            let data = json!({"thread":{"model":{"access_program":value}}});
+            assert_eq!(Snapshot::new(&data).daybreak(), expected);
+        }
+        assert_eq!(Snapshot::new(&Value::Null).daybreak(), None);
+    }
+
+    #[test]
+    fn token_totals_and_context_use_independent_snapshot_fields() {
+        let mut data = json!({"thread":{"usage":{
+            "total":{"total_input_tokens":150,"cache_read_input_tokens":180,"output_tokens":20},
+            "context":{"context_window_size":400,"used_tokens":100}
+        }}});
+        let snapshot = Snapshot::new(&data);
+        assert_eq!(snapshot.input_tokens(), Some(150));
+        assert_eq!(snapshot.used_tokens(), Some(20));
+        assert_eq!(snapshot.context_used(), Some(25.0));
+        data["thread"]["usage"]["total"]["cache_read_input_tokens"] = Value::Null;
+        assert_eq!(Snapshot::new(&data).used_tokens(), None);
     }
 
     #[test]

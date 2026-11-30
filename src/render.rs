@@ -4,20 +4,45 @@ use crate::speed::Rates;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 enum Field {
     Model,
+    ModelWithReasoning,
     GitBranch,
+    BranchChanges,
+    ProjectName,
+    CurrentDir,
+    Hostname,
     Provider,
     Reasoning,
+    FastMode,
+    Daybreak,
+    RawOutput,
+    CodexVersion,
+    Profile,
+    Permissions,
+    ApprovalMode,
     Tps,
     AverageTps,
+    #[serde(alias = "total_output_tokens")]
     OutputTokens,
+    TotalInputTokens,
+    UsedTokens,
+    ContextWindowSize,
     ContextRemaining,
+    ContextUsed,
     FiveHourLimit,
     WeeklyLimit,
+    ThreadId,
+    ThreadName,
+    ThreadTitle,
+    WorkspaceHeadline,
+    ThreadCredits,
+    EstimatedThreadCost,
+    #[serde(alias = "run_state")]
     AgentState,
     #[serde(other)]
     Unknown,
@@ -147,7 +172,13 @@ pub struct Config {
     theme: Theme,
     powerline_style: PowerlineStyle,
     powerline_glyphs: bool,
+    #[serde(skip)]
+    branch_changes: OnceLock<Option<git::BranchChanges>>,
 }
+
+// Up to 24 detailed segments fit within Codex's 256-node UiTree budget,
+// including separator rows and the multi-colored context bar.
+const DETAILED_SEGMENT_LIMIT: usize = 24;
 
 const POWERLINE_FIELDS: &[Field] = &[
     Field::Model,
@@ -181,6 +212,7 @@ impl Default for Config {
             theme: Theme::default(),
             powerline_style: PowerlineStyle::default(),
             powerline_glyphs: true,
+            branch_changes: OnceLock::new(),
         }
     }
 }
@@ -206,8 +238,8 @@ impl Config {
         let rendered: Vec<_> = fields
             .into_iter()
             .filter_map(|field| {
-                let value = field.value(&snapshot, &rates).or_else(|| {
-                    (self.show_missing && field != Field::GitBranch).then(|| "—".to_owned())
+                let value = self.field_value(field, &snapshot, &rates).or_else(|| {
+                    (self.show_missing && field.show_placeholder(&snapshot)).then(|| "—".to_owned())
                 })?;
                 let label = field.label(strip);
                 let text = if label.is_empty() {
@@ -267,6 +299,19 @@ impl Config {
         }
     }
 
+    fn field_value(&self, field: Field, snapshot: &Snapshot<'_>, rates: &Rates) -> Option<String> {
+        if field == Field::BranchChanges {
+            let cwd = snapshot.cwd()?;
+            return self
+                .branch_changes
+                .get_or_init(git::BranchChanges::start)
+                .as_ref()?
+                .get(cwd)
+                .map(|changes| changes.to_string());
+        }
+        field.value(snapshot, rates)
+    }
+
     fn render_powerline(
         &self,
         fields: Vec<Field>,
@@ -281,10 +326,12 @@ impl Config {
                         snapshot.context_remaining().map(PowerlineValue::Context)
                     }
                     Field::Tps => rates.recent.map(PowerlineValue::Tps),
-                    _ => field.value(snapshot, rates).map(PowerlineValue::Text),
+                    _ => self
+                        .field_value(field, snapshot, rates)
+                        .map(PowerlineValue::Text),
                 };
                 let value = value.or_else(|| {
-                    (self.show_missing && field != Field::GitBranch)
+                    (self.show_missing && field.show_placeholder(snapshot))
                         .then_some(PowerlineValue::Missing)
                 })?;
                 Some((field, value))
@@ -294,6 +341,7 @@ impl Config {
             return Value::Null;
         }
 
+        let dense = visible.len() > DETAILED_SEGMENT_LIMIT;
         let palettes: Vec<_> = visible
             .iter()
             .enumerate()
@@ -312,17 +360,30 @@ impl Config {
             ));
         }
         for (index, ((field, value), palette)) in visible.into_iter().zip(&palettes).enumerate() {
-            let content = self.powerline_content(field, value, palette);
+            let pad_left = self.use_colors && (index > 0 || left_glyph.is_none());
+            let pad_right = self.use_colors && left_glyph.is_none();
+            // Keep the four default fields richly styled. For a crowded layout, fold
+            // optional labels and their padding into a single text leaf per segment.
+            let compact = dense && !POWERLINE_FIELDS.contains(&field);
+            let padding = compact.then_some((
+                if pad_left { "\u{a0}" } else { "" },
+                if pad_right { "\u{a0}" } else { "" },
+            ));
+            let content = self.powerline_content(field, value, palette, padding);
             if self.use_colors {
-                // Rounded and slant caps already fill one column at each end.
-                let mut children = Vec::with_capacity(3);
-                if index > 0 || left_glyph.is_none() {
-                    children.push(json!("\u{a0}"));
-                }
-                children.push(inline_text(content));
-                if left_glyph.is_none() {
-                    children.push(json!("\u{a0}"));
-                }
+                let children = if compact {
+                    content
+                } else {
+                    let mut children = Vec::with_capacity(3);
+                    if pad_left {
+                        children.push(json!("\u{a0}"));
+                    }
+                    children.push(inline_text(content));
+                    if pad_right {
+                        children.push(json!("\u{a0}"));
+                    }
+                    children
+                };
                 segments.push(segment_row(Some(&palette.background), children));
                 if let Some(glyph) = right_glyph {
                     let next_background = palettes
@@ -352,6 +413,7 @@ impl Config {
         field: Field,
         value: PowerlineValue,
         palette: &PowerlinePalette,
+        padding: Option<(&str, &str)>,
     ) -> Vec<Value> {
         const BOLD: Option<&str> = Some("bold");
         let muted = self.use_colors.then_some(palette.muted.as_str());
@@ -393,7 +455,7 @@ impl Config {
                 };
                 vec![
                     text(prefix, muted, None),
-                    text(&compact_name(value), foreground, weight),
+                    text(&truncate(value, 20), foreground, weight),
                 ]
             }
             PowerlineValue::Text(_) | PowerlineValue::Missing => {
@@ -401,8 +463,25 @@ impl Config {
                     PowerlineValue::Text(value) => (value, field.is_numeric().then_some("bold")),
                     _ => ("—".to_owned(), None),
                 };
+                let value = if field.is_long() {
+                    truncate(value, 32)
+                } else {
+                    value
+                };
                 let mut children = Vec::new();
                 let label = field.label(true);
+                if let Some((left, right)) = padding {
+                    let label = if label.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{label} ")
+                    };
+                    return vec![text(
+                        &format!("{left}{label}{value}{right}"),
+                        foreground,
+                        weight,
+                    )];
+                }
                 if !label.is_empty() {
                     children.push(text(&format!("{label} "), muted, None));
                 }
@@ -420,7 +499,11 @@ impl Config {
                 let accent = self.use_colors.then_some(accent);
                 // Codex collapses ASCII space at text edges. A nonbreaking space
                 // keeps one terminal column of padding against the panel boundary.
-                let mut children = vec![text("▏", accent, None), json!("\u{a0}")];
+                let mut children = Vec::new();
+                if fields.len() <= DETAILED_SEGMENT_LIMIT {
+                    children.push(text("▏", accent, None));
+                }
+                children.push(json!("\u{a0}"));
                 for (index, (field, label)) in panel.iter().enumerate() {
                     if index > 0 {
                         children.push(text(" · ", accent, None));
@@ -444,31 +527,67 @@ impl Config {
 impl Field {
     fn label(self, compact: bool) -> &'static str {
         match self {
-            Self::Model | Self::Unknown => "",
+            Self::Model
+            | Self::ModelWithReasoning
+            | Self::FastMode
+            | Self::Daybreak
+            | Self::RawOutput
+            | Self::CurrentDir
+            | Self::ProjectName
+            | Self::BranchChanges
+            | Self::Hostname
+            | Self::CodexVersion
+            | Self::WorkspaceHeadline
+            | Self::ThreadName
+            | Self::ThreadTitle
+            | Self::Unknown => "",
             Self::GitBranch if compact => "",
             Self::GitBranch => "Branch",
             Self::Provider | Self::Reasoning if compact => "",
             Self::Provider => "Provider",
             Self::Reasoning => "Reasoning",
+            Self::Profile => "Profile",
+            Self::Permissions => "Permissions",
+            Self::ApprovalMode => "Approval",
             Self::Tps => "TPS",
             Self::AverageTps if compact => "Avg",
             Self::AverageTps => "Avg TPS",
             Self::OutputTokens => "Out",
+            Self::TotalInputTokens => "In",
+            Self::UsedTokens => "Used",
+            Self::ContextWindowSize => "Window",
             Self::ContextRemaining => "Ctx",
+            Self::ContextUsed => "Ctx used",
             Self::FiveHourLimit => "5h",
             Self::WeeklyLimit => "Week",
+            Self::ThreadId => "Thread",
+            Self::ThreadCredits => "Credits",
+            Self::EstimatedThreadCost => "Cost",
             Self::AgentState => "Agent",
         }
     }
 
     fn section(self) -> Section {
         match self {
-            Self::Model | Self::GitBranch | Self::Provider | Self::Reasoning | Self::Unknown => {
-                Section::Model
-            }
-            Self::Tps | Self::AverageTps | Self::OutputTokens => Section::Throughput,
-            Self::ContextRemaining | Self::FiveHourLimit | Self::WeeklyLimit => Section::Limits,
-            Self::AgentState => Section::Agent,
+            Self::Tps
+            | Self::AverageTps
+            | Self::OutputTokens
+            | Self::TotalInputTokens
+            | Self::UsedTokens => Section::Throughput,
+            Self::ContextRemaining
+            | Self::ContextUsed
+            | Self::ContextWindowSize
+            | Self::FiveHourLimit
+            | Self::WeeklyLimit
+            | Self::ThreadCredits
+            | Self::EstimatedThreadCost => Section::Limits,
+            Self::AgentState
+            | Self::Daybreak
+            | Self::RawOutput
+            | Self::FastMode
+            | Self::Permissions
+            | Self::ApprovalMode => Section::Agent,
+            _ => Section::Model,
         }
     }
 
@@ -487,37 +606,112 @@ impl Field {
     fn is_numeric(self) -> bool {
         matches!(
             self,
-            Self::AverageTps | Self::OutputTokens | Self::FiveHourLimit | Self::WeeklyLimit
+            Self::AverageTps
+                | Self::OutputTokens
+                | Self::TotalInputTokens
+                | Self::UsedTokens
+                | Self::ContextWindowSize
+                | Self::ContextUsed
+                | Self::FiveHourLimit
+                | Self::WeeklyLimit
+                | Self::ThreadCredits
+                | Self::EstimatedThreadCost
         )
+    }
+
+    fn is_long(self) -> bool {
+        matches!(
+            self,
+            Self::CurrentDir
+                | Self::WorkspaceHeadline
+                | Self::ThreadId
+                | Self::ThreadName
+                | Self::ThreadTitle
+        )
+    }
+
+    fn show_placeholder(self, snapshot: &Snapshot<'_>) -> bool {
+        match self {
+            Self::GitBranch
+            | Self::ProjectName
+            | Self::BranchChanges
+            | Self::RawOutput
+            | Self::ThreadName
+            | Self::WorkspaceHeadline
+            | Self::Profile => false,
+            Self::UsedTokens => snapshot.used_tokens() != Some(0),
+            _ => true,
+        }
     }
 
     fn default_color(self) -> &'static str {
         match self {
-            Self::Model => "status-model",
-            Self::GitBranch => "status-branch",
-            Self::Provider | Self::Reasoning | Self::Unknown => "status-metadata",
-            Self::Tps | Self::AverageTps | Self::OutputTokens | Self::ContextRemaining => {
-                "status-usage"
-            }
+            Self::Model | Self::ModelWithReasoning => "status-model",
+            Self::GitBranch | Self::BranchChanges => "status-branch",
+            Self::CurrentDir | Self::ProjectName => "status-path",
+            Self::ThreadId | Self::ThreadName | Self::ThreadTitle => "status-thread",
+            Self::FastMode
+            | Self::Daybreak
+            | Self::RawOutput
+            | Self::Permissions
+            | Self::ApprovalMode => "status-mode",
+            Self::Tps
+            | Self::AverageTps
+            | Self::OutputTokens
+            | Self::TotalInputTokens
+            | Self::UsedTokens
+            | Self::ContextRemaining
+            | Self::ContextUsed
+            | Self::ContextWindowSize
+            | Self::ThreadCredits
+            | Self::EstimatedThreadCost => "status-usage",
             Self::FiveHourLimit | Self::WeeklyLimit => "status-limit",
             Self::AgentState => "status-state",
+            _ => "status-metadata",
         }
     }
 
     fn value(self, snapshot: &Snapshot<'_>, rates: &Rates) -> Option<String> {
         let value = match self {
             Self::Model => Some(snapshot.model().to_owned()),
+            Self::ModelWithReasoning => snapshot.model_with_reasoning(),
             Self::GitBranch => snapshot.cwd().and_then(git::branch),
+            Self::ProjectName => snapshot.cwd().and_then(git::project_name),
+            Self::CurrentDir => snapshot.current_dir().map(str::to_owned),
+            Self::Hostname => git::hostname().map(str::to_owned),
             Self::Provider => snapshot.provider().map(str::to_owned),
             Self::Reasoning => snapshot.reasoning().map(str::to_owned),
+            Self::FastMode => snapshot.service_tier().map(str::to_owned),
+            Self::Daybreak => snapshot.daybreak().map(str::to_owned),
+            Self::RawOutput => snapshot.raw_output().map(str::to_owned),
+            Self::CodexVersion => snapshot.cli_version().map(str::to_owned),
+            Self::Profile => snapshot.profile().map(str::to_owned),
+            Self::Permissions => snapshot.permissions().map(str::to_owned),
+            Self::ApprovalMode => snapshot.approval_mode().map(str::to_owned),
             Self::Tps => rates.recent.map(|value| format!("{value:.1}")),
             Self::AverageTps => rates.average.map(|value| format!("{value:.1}")),
-            Self::OutputTokens => snapshot.output_tokens().map(|value| value.to_string()),
+            Self::OutputTokens => snapshot.output_tokens().map(format_tokens),
+            Self::TotalInputTokens => snapshot.input_tokens().map(format_tokens),
+            Self::UsedTokens => snapshot
+                .used_tokens()
+                .filter(|&value| value != 0)
+                .map(format_tokens),
+            Self::ContextWindowSize => snapshot.context_window_size().map(format_tokens),
             Self::ContextRemaining => snapshot.context_remaining().map(percentage),
+            Self::ContextUsed => snapshot.context_used().map(percentage),
             Self::FiveHourLimit => snapshot.limit_remaining(Period::FiveHour).map(percentage),
             Self::WeeklyLimit => snapshot.limit_remaining(Period::Weekly).map(percentage),
+            Self::ThreadId => snapshot.id().map(str::to_owned),
+            Self::ThreadName => snapshot.thread_name().map(str::to_owned),
+            Self::ThreadTitle => snapshot
+                .thread_name()
+                .or_else(|| snapshot.id())
+                .map(str::to_owned),
+            Self::WorkspaceHeadline => snapshot.workspace_headline().map(str::to_owned),
+            Self::ThreadCredits => snapshot.thread_credits().map(format_credits),
+            Self::EstimatedThreadCost => snapshot.thread_cost().map(format_cost),
             Self::AgentState => snapshot.agent().map(str::to_owned),
-            Self::Unknown => None,
+            Self::BranchChanges | Self::Unknown => None,
         }?;
         let value = display_text(&value);
         (!value.is_empty()).then_some(value)
@@ -534,12 +728,76 @@ fn context_color(remaining: f64) -> &'static str {
     }
 }
 
-fn compact_name(value: String) -> String {
-    const MAX_CHARS: usize = 20;
-    match value.char_indices().nth(MAX_CHARS) {
+fn truncate(value: String, max_chars: usize) -> String {
+    match value.char_indices().nth(max_chars) {
         Some((end, _)) => format!("{}…", &value[..end]),
         None => value,
     }
+}
+
+fn format_tokens(value: u64) -> String {
+    let (unit, suffix) = match value {
+        0..=999 => return value.to_string(),
+        1_000..=999_499 => (1_000.0, "K"),
+        999_500..=999_499_999 => (1_000_000.0, "M"),
+        999_500_000..=999_499_999_999 => (1_000_000_000.0, "B"),
+        _ => (1_000_000_000_000.0, "T"),
+    };
+    let scaled = value as f64 / unit;
+    let precision = if scaled < 10.0 {
+        2
+    } else if scaled < 100.0 {
+        1
+    } else {
+        0
+    };
+    format_decimal(scaled, precision, suffix)
+}
+
+fn format_credits(value: f64) -> String {
+    let micros = u128::from(billing_micros(value));
+    let (unit, suffix) = [
+        (1_000_000_000_000_000_000, "T"),
+        (1_000_000_000_000_000, "B"),
+        (1_000_000_000_000, "M"),
+        (1_000_000_000, "K"),
+    ]
+    .into_iter()
+    .find(|(unit, _)| micros >= *unit)
+    .unwrap_or((1_000_000, ""));
+    let tenths = (micros * 10 + unit / 2) / unit;
+    let (whole, fraction) = (tenths / 10, tenths % 10);
+    if fraction == 0 {
+        format!("{whole}{suffix}")
+    } else {
+        format!("{whole}.{fraction}{suffix}")
+    }
+}
+
+fn format_cost(value: f64) -> String {
+    match billing_micros(value) {
+        micros @ 1..=99 => format!("~$0.{micros:06}"),
+        micros @ 100..=9_999 => format!("~$0.{:04}", (micros + 50) / 100),
+        micros => {
+            let cents = micros.saturating_add(5_000) / 10_000;
+            format!("~${}.{:02}", cents / 100, cents % 100)
+        }
+    }
+}
+
+fn billing_micros(value: f64) -> u64 {
+    // The snapshot sends native integer micros as fractional credits or dollars.
+    (value * 1_000_000.0).round() as u64
+}
+
+fn format_decimal(value: f64, precision: usize, suffix: &str) -> String {
+    let formatted = format!("{value:.precision$}");
+    let trimmed = if precision > 0 {
+        formatted.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &formatted
+    };
+    format!("{trimmed}{suffix}")
 }
 
 fn text(value: &str, color: Option<&str>, weight: Option<&str>) -> Value {
@@ -613,6 +871,156 @@ fn valid_color(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditionals_hide_missing_values_while_metrics_preserve_real_zeroes() {
+        let mut settings = json!({
+            "layout":"plain", "fields":[
+                "git_branch", "project_name", "branch_changes", "raw_output", "thread_name",
+                "workspace_headline", "profile", "used_tokens", "total_input_tokens",
+                "output_tokens", "thread_credits", "estimated_thread_cost", "thread_title"
+            ],
+        });
+        let config: Config = serde_json::from_value(settings.clone()).unwrap();
+        let mut data = json!({"app":{"display_mode":"standard"}, "thread":{"id":"a-thread"}});
+        let render =
+            |config: &Config, data: &Value| config.render(Snapshot::new(data), Rates::default());
+        assert_eq!(
+            render(&config, &data),
+            "Used —  In —  Out —  Credits —  Cost —  a-thread"
+        );
+        data["thread"]["usage"]["total"] = json!({
+            "total_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0
+        });
+        assert_eq!(
+            render(&config, &data),
+            "In 0  Out 0  Credits —  Cost —  a-thread"
+        );
+        data["thread"]["usage"]["cost"] = json!({"total_credits":0});
+        assert_eq!(
+            render(&config, &data),
+            "In 0  Out 0  Credits 0  Cost —  a-thread"
+        );
+        data["thread"]["usage"]["cost"] = json!({"total_cost_usd":0});
+        data["thread"]["name"] = json!("Named thread");
+        assert_eq!(
+            render(&config, &data),
+            "Named thread  In 0  Out 0  Credits —  Cost ~$0.00  Named thread"
+        );
+        settings["show_missing"] = json!(false);
+        let config: Config = serde_json::from_value(settings).unwrap();
+        assert_eq!(
+            render(&config, &data),
+            "Named thread  In 0  Out 0  Cost ~$0.00  Named thread"
+        );
+    }
+
+    #[test]
+    fn native_aliases_share_the_original_fields_and_colors() {
+        let config: Config = serde_json::from_value(json!({
+            "layout":"row", "fields":["run_state", "agent_state", "total_output_tokens", "output_tokens"],
+            "colors":{"run_state":"green", "total_output_tokens":"blue"}
+        })).unwrap();
+        let data =
+            json!({"thread":{"agent":{"state":"ready"},"usage":{"total":{"output_tokens":1000}}}});
+        let tree = config.render(Snapshot::new(&data), Rates::default());
+        assert_eq!(
+            tree["children"],
+            json!([
+                text("Agent ready", Some("green"), None),
+                text("Out 1K", Some("blue"), None)
+            ])
+        );
+    }
+
+    #[test]
+    fn billing_display_rounds_reported_native_micros() {
+        assert_eq!(format_credits(0.25), "0.3");
+        assert_eq!(format_credits(1250.0), "1.3K");
+        assert_eq!(format_cost(0.000049), "~$0.000049");
+        assert_eq!(format_cost(0.00495), "~$0.0050");
+        assert_eq!(format_cost(0.125), "~$0.13");
+    }
+
+    #[test]
+    fn powerline_keeps_long_fields_and_large_selections_within_ui_limits() {
+        let repo = git::RepoFixture::new();
+        git::run_test_git(&repo.0, &["init", "-b", "main"]);
+        git::run_test_git(&repo.0, &["commit", "--allow-empty", "-m", "Base"]);
+        let cwd = repo.0.to_string_lossy();
+        let mut settings: Value =
+            serde_json::from_str(include_str!("../config.full.example.json")).unwrap();
+        assert_eq!(settings["fields"].as_array().unwrap().len(), 33);
+        settings["layout"] = json!("powerline");
+        let mut config: Config = serde_json::from_value(settings).unwrap();
+        let data = json!({
+            "app":{"display_mode":"raw","cli_version":"0.171.0"},
+            "config":{"profile":"development"},
+            "account":{"workspace":{"headline":"N".repeat(50)},"rate_limits":[{"limit_id":"codex",
+                "primary_limit":{"window_minutes":300,"used_percent":20},
+                "secondary_limit":{"window_minutes":10080,"used_percent":25}
+            }]},
+            "thread":{"id":"I".repeat(50), "name":"T".repeat(50),
+                "workspace":{"cwd":cwd},
+                "permissions":{"display_name":"Workspace"},
+                "approval":{"policy":"never"},
+                "agent":{"state":"working"},
+                "model":{"display_name":"Model","reasoning_level":"high","provider":"openai",
+                    "service_tier":"fast","access_program":"standard"},
+                "usage":{"context":{"context_window_size":1000,"used_percentage":42},
+                    "total":{"total_input_tokens":1200,"cache_read_input_tokens":200,"output_tokens":50},
+                    "cost":{"total_credits":0,"total_cost_usd":0}}}
+        });
+        let rates = Rates {
+            recent: Some(40.0),
+            average: Some(35.0),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while config
+            .field_value(Field::BranchChanges, &Snapshot::new(&data), &rates)
+            .is_none()
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "branch metadata stayed unavailable"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        fn count_nodes(tree: &Value) -> usize {
+            if tree.is_null() {
+                return 0;
+            }
+            1 + tree["children"]
+                .as_array()
+                .map_or(0, |children| children.iter().map(count_nodes).sum())
+        }
+        fn has_text(tree: &Value, needle: &str) -> bool {
+            tree.as_str().is_some_and(|text| text.contains(needle))
+                || tree["children"]
+                    .as_array()
+                    .is_some_and(|children| children.iter().any(|child| has_text(child, needle)))
+        }
+        for (style, expected_children) in [
+            (PowerlineStyle::Slant, 67),
+            (PowerlineStyle::Rounded, 67),
+            (PowerlineStyle::Angled, 66),
+            (PowerlineStyle::Flat, 33),
+        ] {
+            config.powerline_style = style;
+            let tree = config.render(Snapshot::new(&data), Rates { ..rates });
+            let count = count_nodes(&tree);
+            assert!(count < 256, "footer used {count} UiTree nodes");
+            assert_eq!(
+                tree["children"].as_array().unwrap().len(),
+                expected_children
+            );
+            for letter in ["I", "N", "T"] {
+                assert!(has_text(&tree, &(letter.repeat(32) + "…")));
+            }
+            let shortened = cwd.chars().take(32).collect::<String>() + "…";
+            assert!(has_text(&tree, &shortened));
+        }
+    }
 
     #[test]
     fn strip_preserves_field_order_and_can_disable_all_colors() {
@@ -705,7 +1113,8 @@ mod tests {
                 config.powerline_content(
                     Field::GitBranch,
                     PowerlineValue::Text("main".into()),
-                    &palette
+                    &palette,
+                    None
                 ),
                 [
                     text(icon, Some("#D8B4E2"), None),
