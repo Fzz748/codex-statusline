@@ -206,3 +206,7 @@ sh tests/install-release.sh
 On Windows, run `pwsh -NoProfile -File tests/install-release.ps1` after the release build.
 
 [MIT license](LICENSE). The Powerline layout is inspired by [ccstatusline](https://github.com/sirmalloc/ccstatusline).
+
+## 社区
+
+本开源项目已链接并认可 [LINUX DO 社区](https://linux.do/)。
