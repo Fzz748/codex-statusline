@@ -1,3 +1,4 @@
+use crate::quota::ResetTime;
 use serde_json::Value;
 use std::path::Path;
 
@@ -185,6 +186,27 @@ impl<'a> Snapshot<'a> {
     }
 
     pub fn limit_remaining(&self, period: Period) -> Option<f64> {
+        let (mut exact, conventional) = self.limit_windows(period)?;
+        exact
+            .find_map(|window| window["used_percent"].as_f64())
+            .or_else(|| conventional?["used_percent"].as_f64())
+            .map(remaining)
+    }
+
+    pub fn limit_reset(&self, period: Period) -> Option<ResetTime> {
+        let (mut exact, conventional) = self.limit_windows(period)?;
+        let read = |window: &Value| ResetTime::from_unix(window["resets_at"].as_u64()?);
+        // An explicitly matched window is authoritative even if its deadline is missing.
+        match exact.next() {
+            Some(window) => read(window).or_else(|| exact.find_map(read)),
+            None => read(conventional?),
+        }
+    }
+
+    fn limit_windows(
+        &self,
+        period: Period,
+    ) -> Option<(impl Iterator<Item = &'a Value>, Option<&'a Value>)> {
         let limits = self.account["rate_limits"].as_array()?;
         let official = limits.iter().find(|limit| limit["limit_id"] == "codex");
         // Older or partial snapshots may omit the ID for a single account bucket.
@@ -197,17 +219,15 @@ impl<'a> Snapshot<'a> {
             Period::FiveHour => (300, primary),
             Period::Weekly => (10080, secondary),
         };
-        [primary, secondary]
+        let exact = [primary, secondary]
             .into_iter()
-            .filter(|window| window["window_minutes"].as_u64() == Some(minutes))
-            .find_map(|window| window["used_percent"].as_f64())
-            .or_else(|| {
-                conventional["window_minutes"]
-                    .is_null()
-                    .then(|| conventional["used_percent"].as_f64())
-                    .flatten()
-            })
-            .map(remaining)
+            .filter(move |window| window["window_minutes"].as_u64() == Some(minutes));
+        Some((
+            exact,
+            conventional["window_minutes"]
+                .is_null()
+                .then_some(conventional),
+        ))
     }
 }
 
@@ -298,5 +318,47 @@ mod tests {
         let snapshot = Snapshot::new(&data);
         assert_eq!(snapshot.limit_remaining(Period::FiveHour), None);
         assert_eq!(snapshot.limit_remaining(Period::Weekly), Some(55.0));
+    }
+
+    #[test]
+    fn reset_selection_uses_duration_then_legacy_slots_and_rejects_invalid_values() {
+        let mut data = json!({"account":{"rate_limits":[{"limit_id":"codex",
+            "primary_limit":{"window_minutes":10080,"resets_at":2000,"used_percent":60},
+            "secondary_limit":{"window_minutes":300,"resets_at":1000}
+        }]}});
+        let snapshot = Snapshot::new(&data);
+        assert_eq!(
+            snapshot.limit_reset(Period::FiveHour),
+            ResetTime::from_unix(1000)
+        );
+        assert_eq!(
+            snapshot.limit_reset(Period::Weekly),
+            ResetTime::from_unix(2000)
+        );
+        data["account"]["rate_limits"][0]["primary_limit"]["window_minutes"] = Value::Null;
+        for bad in [
+            Value::Null,
+            json!("1000"),
+            json!(-1),
+            json!(0),
+            json!(1.5),
+            json!(253_402_300_800_u64),
+        ] {
+            data["account"]["rate_limits"][0]["secondary_limit"]["resets_at"] = bad;
+            let snapshot = Snapshot::new(&data);
+            assert_eq!(snapshot.limit_reset(Period::FiveHour), None);
+            assert_eq!(snapshot.limit_reset(Period::Weekly), None);
+            assert_eq!(snapshot.limit_remaining(Period::FiveHour), Some(40.0));
+        }
+        data["account"]["rate_limits"][0]["secondary_limit"] = json!({"resets_at": 3000});
+        let snapshot = Snapshot::new(&data);
+        assert_eq!(
+            snapshot.limit_reset(Period::FiveHour),
+            ResetTime::from_unix(2000)
+        );
+        assert_eq!(
+            snapshot.limit_reset(Period::Weekly),
+            ResetTime::from_unix(3000)
+        );
     }
 }

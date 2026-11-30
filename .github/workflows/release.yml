@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - id: check
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[] | select(.name == "codex-statusline") | .version')
+          tag="v$version"
+          if [[ "$GITHUB_REF_TYPE" == 'tag' && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            printf 'Expected tag %s for Cargo.toml, got %s\n' "$tag" "$GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, target: x86_64-pc-windows-msvc, platform: windows, arch: x86_64}
+          - {runner: windows-11-arm, target: aarch64-pc-windows-msvc, platform: windows, arch: arm64}
+          - {runner: macos-15-intel, target: x86_64-apple-darwin, platform: macos, arch: x86_64}
+          - {runner: macos-15, target: aarch64-apple-darwin, platform: macos, arch: arm64}
+          - {runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, platform: linux, arch: x86_64}
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, platform: linux, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: ${{ matrix.target }}
+      - name: Set up a static Linux linker
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          env_key=${TARGET^^}
+          env_key=${env_key//-/_}
+          printf 'CARGO_TARGET_%s_LINKER=rust-lld\n' "$env_key" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_%s_RUSTFLAGS=-C linker-flavor=ld.lld\n' "$env_key" >> "$GITHUB_ENV"
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
+      - run: cargo test --locked --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Verify binary and package
+        shell: pwsh
+        env:
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+          PACKAGE_ARCH: ${{ matrix.arch }}
+        run: |
+          $exe = if ($env:PACKAGE_PLATFORM -eq 'windows') { 'codex-statusline.exe' } else { 'codex-statusline' }
+          $binary = "target/$env:TARGET/release/$exe"
+          $version = & "./$binary" --version
+          if ($LASTEXITCODE -ne 0 -or $version -cne "codex-statusline $($env:RELEASE_TAG.Substring(1))") {
+              throw "Release binary returned unexpected version: $version"
+          }
+          if ($env:PACKAGE_PLATFORM -eq 'linux') {
+              $headers = & readelf -l $binary
+              if ($LASTEXITCODE -ne 0 -or ($headers -match '\bINTERP\b')) {
+                  throw 'Linux release requires static linkage'
+              }
+          }
+          & ./scripts/package-release.ps1 $env:TARGET $env:PACKAGE_PLATFORM $env:PACKAGE_ARCH dist
+      - name: Test the Windows release installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/install-release.ps1 "target/$env:TARGET/release/codex-statusline.exe"
+      - name: Test the Shell release installer
+        if: runner.os != 'Windows'
+        shell: bash
+        run: sh tests/install-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-statusline-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check asset matrix and publish tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          cd dist
+          assets=()
+          for platform in windows macos linux; do
+            extension=tar.gz
+            [[ "$platform" != windows ]] || extension=zip
+            for arch in x86_64 arm64; do
+              asset="codex-statusline-$platform-$arch.$extension"
+              sha256sum --check "$asset.sha256"
+              assets+=("$asset" "$asset.sha256")
+            done
+          done
+          options=()
+          if [[ "${RELEASE_TAG%%+*}" == *-* ]]; then
+            options+=(--prerelease)
+          else
+            options+=(--latest)
+          fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${options[@]}" "${assets[@]}"

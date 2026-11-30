@@ -12,54 +12,39 @@ const FEATURE: &str = "tui_extensions_statusline";
 const PROVIDER: &str = "status_line_provider";
 
 pub fn run(activate: bool) -> Result<()> {
-    let codex_home = fs::canonicalize(codex_home()?)?;
+    let codex_home = codex_home()?;
+    fs::create_dir_all(&codex_home)?;
+    let codex_home = fs::canonicalize(codex_home)?;
+    let _lock = lock_installation(&codex_home)?;
     let install_dir = codex_home.join(NAME);
     fs::create_dir_all(&install_dir)?;
     let install_dir = fs::canonicalize(install_dir)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(install_dir.join("install.lock"))?;
-    lock.lock()?;
-
-    let entry = codex_home.join("config.toml");
-    let path = match fs::symlink_metadata(&entry) {
-        Ok(_) => fs::canonicalize(entry)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => entry,
-        Err(error) => return Err(error.into()),
-    };
-    let original = read_optional(&path)?;
-    let source = std::str::from_utf8(original.as_deref().unwrap_or_default())?;
-    let mut config: DocumentMut = source.parse().map_err(|error: toml_edit::TomlError| {
-        // A parse error can include excerpts of unrelated user configuration.
-        format!("invalid TOML in {}: {}", path.display(), error.message())
-    })?;
-    let binary = install_dir.join(format!("{NAME}{}", env::consts::EXE_SUFFIX));
-    let active = register(&mut config, &binary, activate)?;
-
+    let mut config = CodexConfig::read(&codex_home)?;
+    let binary = executable_in(&install_dir);
+    let active = register(&mut config.document, &binary, activate)?;
+    config.ensure_current()?;
     let executable = env::current_exe()?;
     let bytes = fs::read(&executable)?;
-    if read_optional(&binary)?.as_deref() != Some(bytes.as_slice()) {
+    if read_optional(&binary)
+        .map_err(|error| executable_error(&binary, error))?
+        .as_deref()
+        != Some(bytes.as_slice())
+    {
         atomic_write(
             &binary,
             &bytes,
             Some(fs::metadata(executable)?.permissions()),
-        )?;
+        )
+        .map_err(|error| executable_error(&binary, error))?;
     }
-
-    let updated = config.to_string();
-    if source != updated {
-        let permissions = path.metadata().ok().map(|metadata| metadata.permissions());
-        if read_optional(&path)? != original {
-            return Err(
-                "Codex configuration changed during installation; retry the installer".into(),
-            );
-        }
-        atomic_write(&path, updated.as_bytes(), permissions)?;
-    }
-    println!("Registered {NAME} in {}", path.display());
+    config.save()?;
+    println!("Installed {NAME} {}", env!("CARGO_PKG_VERSION"));
+    println!("Registered {NAME} in {}", config.path.display());
     println!("Installed executable: {}", binary.display());
+    println!(
+        "Provider configuration: {}",
+        install_dir.join("config.json").display()
+    );
     if active {
         println!("Custom statusline enabled and selected. Restart the Codex TUI.");
     } else {
@@ -70,6 +55,140 @@ pub fn run(activate: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn uninstall(purge: bool) -> Result<()> {
+    let codex_home = match fs::canonicalize(codex_home()?) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            println!("{NAME} is already uninstalled.");
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let _lock = lock_installation(&codex_home)?;
+    let install_dir = codex_home.join(NAME);
+    let binary = match fs::canonicalize(&install_dir) {
+        Ok(path) => executable_in(&path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => executable_in(&install_dir),
+        Err(error) => return Err(error.into()),
+    };
+    let mut config = CodexConfig::read(&codex_home)?;
+    unregister(&mut config.document, &binary);
+    config.ensure_current()?;
+
+    if cfg!(windows) && fs::canonicalize(env::current_exe()?)? == binary {
+        return Err("run the PowerShell installer with -Uninstall so it can remove the installed executable from a temporary copy".into());
+    }
+    // Stage removal first. An executable locked by another process leaves the
+    // original configuration in place, and a failed TOML write restores the file.
+    let staged = binary.with_file_name(temporary_name());
+    let moved = match fs::rename(&binary, &staged) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(executable_error(&binary, error)),
+    };
+    if let Err(error) = config.save() {
+        if moved {
+            fs::rename(&staged, &binary)?;
+        }
+        return Err(error);
+    }
+    if moved {
+        fs::remove_file(&staged).map_err(|error| executable_error(&staged, error))?;
+    }
+    remove_file_if_present(&install_dir.join("install.lock"))?;
+    if purge {
+        remove_file_if_present(&install_dir.join("config.json"))?;
+    }
+    match fs::remove_dir(&install_dir) {
+        Ok(()) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) => {}
+        Err(error) => return Err(error.into()),
+    }
+    println!("Uninstalled {NAME}. Restart the Codex TUI.");
+    Ok(())
+}
+
+fn executable_in(directory: &Path) -> PathBuf {
+    directory.join(format!("{NAME}{}", env::consts::EXE_SUFFIX))
+}
+
+fn lock_installation(home: &Path) -> Result<File> {
+    // Keep the lock path stable when an uninstall removes the installation directory.
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.join(".codex-statusline.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn remove_file_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn executable_error(path: &Path, error: io::Error) -> Box<dyn Error> {
+    if cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
+        return format!("{}: {error}. Close Codex and stop any running codex-statusline.exe processes, then retry.", path.display()).into();
+    }
+    format!("{}: {error}", path.display()).into()
+}
+
+struct CodexConfig {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+    document: DocumentMut,
+}
+
+impl CodexConfig {
+    fn read(home: &Path) -> Result<Self> {
+        let entry = home.join("config.toml");
+        let path = match fs::symlink_metadata(&entry) {
+            Ok(_) => fs::canonicalize(entry)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => entry,
+            Err(error) => return Err(error.into()),
+        };
+        let original = read_optional(&path)?;
+        let source = std::str::from_utf8(original.as_deref().unwrap_or_default())?;
+        let document = source.parse().map_err(|error: toml_edit::TomlError| {
+            format!("invalid TOML in {}: {}", path.display(), error.message())
+        })?;
+        Ok(Self {
+            path,
+            original,
+            document,
+        })
+    }
+
+    fn ensure_current(&self) -> Result<()> {
+        if read_optional(&self.path)? != self.original {
+            return Err("Codex configuration changed during the operation; retry".into());
+        }
+        Ok(())
+    }
+
+    fn save(&self) -> Result<()> {
+        let updated = self.document.to_string();
+        if updated.as_bytes() != self.original.as_deref().unwrap_or_default() {
+            let permissions = self
+                .path
+                .metadata()
+                .ok()
+                .map(|metadata| metadata.permissions());
+            self.ensure_current()?;
+            atomic_write(&self.path, updated.as_bytes(), permissions)?;
+        }
+        Ok(())
+    }
+}
+
 fn codex_home() -> Result<PathBuf> {
     if let Some(path) = env::var_os("CODEX_HOME").filter(|path| !path.is_empty()) {
         return Ok(path.into());
@@ -78,9 +197,7 @@ fn codex_home() -> Result<PathBuf> {
     let home = env::var_os(key)
         .filter(|path| !path.is_empty())
         .ok_or("cannot resolve Codex home")?;
-    let path = PathBuf::from(home).join(".codex");
-    fs::create_dir_all(&path)?;
-    Ok(path)
+    Ok(PathBuf::from(home).join(".codex"))
 }
 
 fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Result<bool> {
@@ -90,8 +207,7 @@ fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Resu
     let servers = table(config.as_table_mut(), "mcp_servers")?;
     if let Some(previous) = servers.get(NAME) {
         let Some(server) = previous.as_table_like().filter(|server| {
-            server.get("command").and_then(Item::as_str) == Some(command)
-                && !server.contains_key("url")
+            owns_server(*server, command)
                 && server
                     .get("args")
                     .is_none_or(|args| args.as_array().is_some_and(|a| a.is_empty()))
@@ -126,11 +242,7 @@ fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Resu
         .and_then(Item::as_table_like)
         .and_then(|tui| tui.get(PROVIDER));
     if let Some(current) = current_provider {
-        let same = current.as_table_like().is_some_and(|provider| {
-            provider.get("server").and_then(Item::as_str) == Some(NAME)
-                && provider.get("tool").and_then(Item::as_str) == Some(TOOL)
-        });
-        if !same {
+        if !selected_provider(current) {
             return Ok(false);
         }
     } else {
@@ -144,6 +256,39 @@ fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Resu
         features.insert(FEATURE, value(true));
     }
     Ok(true)
+}
+
+fn owns_server(server: &dyn TableLike, command: &str) -> bool {
+    server.get("command").and_then(Item::as_str) == Some(command) && !server.contains_key("url")
+}
+
+fn selected_provider(current: &Item) -> bool {
+    current.as_table_like().is_some_and(|provider| {
+        provider.get("server").and_then(Item::as_str) == Some(NAME)
+            && provider.get("tool").and_then(Item::as_str) == Some(TOOL)
+    })
+}
+
+fn unregister(config: &mut DocumentMut, binary: &Path) {
+    if let Some(servers) = config
+        .get_mut("mcp_servers")
+        .and_then(Item::as_table_like_mut)
+        && let Some(server) = servers.get(NAME)
+    {
+        let owned = server
+            .as_table_like()
+            .zip(binary.to_str())
+            .is_some_and(|(server, command)| owns_server(server, command));
+        if !owned {
+            return;
+        }
+        servers.remove(NAME);
+    }
+    if let Some(tui) = config.get_mut("tui").and_then(Item::as_table_like_mut)
+        && tui.get(PROVIDER).is_some_and(selected_provider)
+    {
+        tui.insert(PROVIDER, value("default"));
+    }
 }
 
 fn table<'a>(parent: &'a mut dyn TableLike, key: &str) -> Result<&'a mut dyn TableLike> {
@@ -167,11 +312,7 @@ fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn atomic_write(path: &Path, data: &[u8], permissions: Option<Permissions>) -> io::Result<()> {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp = path.with_file_name(format!(".codex-statusline-{}-{nonce}", std::process::id()));
+    let temp = path.with_file_name(temporary_name());
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -185,6 +326,14 @@ fn atomic_write(path: &Path, data: &[u8], permissions: Option<Permissions>) -> i
         let _ = fs::remove_file(temp);
     }
     result
+}
+
+fn temporary_name() -> String {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(".codex-statusline-{}-{nonce}", std::process::id())
 }
 
 fn write_and_replace(
