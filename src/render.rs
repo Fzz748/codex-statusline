@@ -79,8 +79,8 @@ enum Theme {
 #[serde(rename_all = "snake_case")]
 enum PowerlineStyle {
     #[default]
+    #[serde(alias = "rounded")]
     Slant,
-    Rounded,
     Angled,
     Flat,
 }
@@ -88,7 +88,6 @@ enum PowerlineStyle {
 impl PowerlineStyle {
     fn glyphs(self) -> (Option<&'static str>, Option<&'static str>) {
         match self {
-            Self::Rounded => (Some("\u{e0b6}"), Some("\u{e0b4}")),
             Self::Angled => (None, Some("\u{e0b0}")),
             Self::Slant => (Some("\u{e0ba}"), Some("\u{e0bc}")),
             Self::Flat => (None, None),
@@ -1106,7 +1105,6 @@ mod tests {
         }
         for (style, expected_children) in [
             (PowerlineStyle::Slant, 77),
-            (PowerlineStyle::Rounded, 77),
             (PowerlineStyle::Angled, 76),
             (PowerlineStyle::Flat, 38),
         ] {
@@ -1203,13 +1201,10 @@ mod tests {
     }
 
     #[test]
-    fn capped_powerline_bridges_visible_segments_with_tight_padding() {
+    fn default_and_legacy_rounded_configs_render_tightly_padded_slant_segments() {
         let data = json!({"thread":{"model":{"display_name":"Example"},
             "usage":{"context":{"used_percentage":75}}}});
-        for (mut settings, left, right) in [
-            (json!({}), "\u{e0ba}", "\u{e0bc}"),
-            (json!({"powerline_style":"rounded"}), "\u{e0b6}", "\u{e0b4}"),
-        ] {
+        for mut settings in [json!({}), json!({"powerline_style":"rounded"})] {
             settings["fields"] = json!(["model", "context_remaining", "tps"]);
             let config: Config = serde_json::from_value(settings).unwrap();
             let tree = config.render(
@@ -1223,7 +1218,7 @@ mod tests {
             assert_eq!(children.len(), 7);
             assert_eq!(
                 children[0],
-                segment_row(None, vec![text(left, Some("#4E3357"), None)])
+                segment_row(None, vec![text("\u{e0ba}", Some("#4E3357"), None)])
             );
             for (index, segment) in children.iter().enumerate().skip(1).step_by(2) {
                 let body = segment["children"].as_array().unwrap();
@@ -1235,7 +1230,7 @@ mod tests {
                 }
                 assert_eq!(body.last().unwrap()["type"], "text");
                 let bridge = &children[index + 1];
-                assert_eq!(bridge["children"][0]["children"][0], right);
+                assert_eq!(bridge["children"][0]["children"][0], "\u{e0bc}");
                 assert_eq!(
                     bridge["children"][0]["props"]["color"],
                     segment["props"]["background"]

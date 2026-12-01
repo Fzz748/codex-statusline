@@ -10,7 +10,7 @@
 
 - **原生 Codex MCP 集成。** 通过 stdio 使用官方 Custom status line 接口，无需修改 Codex CLI。[官方接口](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **实时和平均 TPS。** 分别显示近期输出速度和按工作时长计算的平均吞吐量。可选 38 个字段，涵盖原生底栏指标、缓存命中率和额度重置时间。
-- **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、四种分隔样式，以及四种其他布局。
+- **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、三种分隔样式，以及四种其他布局。
 - **本地运行、跨平台。** Provider 无网络请求、遥测、凭据访问或会话日志读取。Windows、macOS、Linux 的 x86_64 和 ARM64 均有预编译支持。
 
 ## 快速安装
@@ -86,9 +86,8 @@ cargo run --release --locked -- --install --activate
 
 | Twilight 与 Classic | Powerline 变体 | 其他布局 |
 | --- | --- | --- |
-| [Twilight 斜切](screenshots/codex-statusline-twilight-slant.png) | [圆角](screenshots/codex-statusline-twilight-rounded.png) | [色带 Strip](screenshots/codex-statusline-strip.png) |
-| [Classic 斜切](screenshots/codex-statusline-classic-slant.png) | [箭头](screenshots/codex-statusline-twilight-angled.png) | [横排 Row](screenshots/codex-statusline-row.png) |
-| | [平接](screenshots/codex-statusline-twilight-flat.png) | [竖排 Column](screenshots/codex-statusline-column.png) · [纯文本 Plain](screenshots/codex-statusline-plain.png) |
+| [Twilight 斜切](screenshots/codex-statusline-twilight-slant.png) | [箭头](screenshots/codex-statusline-twilight-angled.png) | [色带 Strip](screenshots/codex-statusline-strip.png) · [横排 Row](screenshots/codex-statusline-row.png) |
+| [Classic 斜切](screenshots/codex-statusline-classic-slant.png) | [平接](screenshots/codex-statusline-twilight-flat.png) | [竖排 Column](screenshots/codex-statusline-column.png) · [纯文本 Plain](screenshots/codex-statusline-plain.png) |
 
 Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明](screenshots/README.md)，可重录样式图，也可以自行录制使用真实推理数据的演示。
 
@@ -140,13 +139,19 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 | `fields` | 可选，显式指定完整字段列表及显示顺序。[可用字段](#可用字段) · [完整配置示例](config.full.example.json) |
 | `layout` | `powerline`（默认）、`strip`、`row`、`column` 或 `plain`。 |
 | `theme` | Powerline 配色：`twilight`（默认暖紫渐变）或 `classic`（经典 256 色）。 |
-| `powerline_style` | `slant`（默认斜切）、`rounded`（圆角）、`angled`（箭头）或 `flat`（平接）。 |
+| `powerline_style` | `slant`（默认斜切）、`angled`（箭头）或 `flat`（平接）。已有配置中的 `rounded` 会按 `slant` 显示。 |
 | `powerline_glyphs` | 切换专用分隔字形。如果显示成方框，把**终端字体**改为兼容 Powerline 的字体或 Nerd Font。 |
 | `use_colors`、`colors` | 开关彩色显示，或按字段覆盖颜色。支持主题色、基本颜色名、`#RRGGBB`，或用 `null` 沿用布局的基础颜色。 |
 | `show_missing` | 为支持占位的缺失值显示横线。 |
 | `gap`、`wrap` | 调整间距（0–8），以及横排或色带布局是否换行。Powerline 不使用 `gap`。 |
 
-默认开启 `powerline_glyphs`。如果终端字体不支持这些字形，可设为 `false` 保留彩色分段，或设 `"use_colors": false` 改用圆点分隔。想用圆角，把 `powerline_style` 改成 `rounded`。手动注册时可传入 `--config <路径>`，指定一个已存在的配置文件。
+想在终端默认背景上显示彩色文字，可以在插件 JSON 中选择横排布局。[横排效果图](screenshots/codex-statusline-row.png)
+
+```json
+{ "layout": "row", "use_colors": true }
+```
+
+Powerline 默认开启 `powerline_glyphs`。如果终端字体不支持这些字形，可设为 `false` 保留彩色分段，或设 `"use_colors": false` 改用圆点分隔。手动注册时可传入 `--config <路径>`，指定一个已存在的配置文件。
 
 ## 可用字段
 

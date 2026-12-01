@@ -10,7 +10,7 @@ A Powerline footer for Codex CLI. By default it displays your supported native s
 
 - **Native Codex MCP integration.** Uses the official Custom status line interface over stdio and runs with an unmodified Codex CLI. [Official interface](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **Live and average TPS.** See the recent output rate and the activity-weighted average separately. Choose from 38 fields, including native footer metrics, cache hit rate, and quota reset times.
-- **Customizable layouts and Git worktree support.** Two Powerline themes, four separator styles, and four other layouts.
+- **Customizable layouts and Git worktree support.** Two Powerline themes, three separator styles, and four other layouts.
 - **Local and cross-platform.** The provider has no network requests, telemetry, credential access, or session-log reads. Prebuilt packages cover Windows, macOS, and Linux on x86_64 and ARM64.
 
 ## Quick install
@@ -86,9 +86,8 @@ The command works in PowerShell too. The repository also includes [a Shell build
 
 | Twilight and Classic | Powerline variants | Other layouts |
 | --- | --- | --- |
-| [Twilight slant](screenshots/codex-statusline-twilight-slant.png) | [Rounded](screenshots/codex-statusline-twilight-rounded.png) | [Strip](screenshots/codex-statusline-strip.png) |
-| [Classic slant](screenshots/codex-statusline-classic-slant.png) | [Angled](screenshots/codex-statusline-twilight-angled.png) | [Row](screenshots/codex-statusline-row.png) |
-| | [Flat](screenshots/codex-statusline-twilight-flat.png) | [Column](screenshots/codex-statusline-column.png) · [Plain](screenshots/codex-statusline-plain.png) |
+| [Twilight slant](screenshots/codex-statusline-twilight-slant.png) | [Angled](screenshots/codex-statusline-twilight-angled.png) | [Strip](screenshots/codex-statusline-strip.png) · [Row](screenshots/codex-statusline-row.png) |
+| [Classic slant](screenshots/codex-statusline-classic-slant.png) | [Flat](screenshots/codex-statusline-twilight-flat.png) | [Column](screenshots/codex-statusline-column.png) · [Plain](screenshots/codex-statusline-plain.png) |
 
 Codex’s single-line footer can clip multi-line layouts such as `column`. See the [recording instructions](screenshots/README.md) to reproduce the gallery and record a real inference session.
 
@@ -140,13 +139,19 @@ To keep the four-field footer shown in the screenshot, set `"fields": ["model", 
 | `fields` | Optional override for the complete list and its display order. [Available fields](#available-fields) · [Full example](config.full.example.json) |
 | `layout` | `powerline` (default), `strip`, `row`, `column`, or `plain`. |
 | `theme` | Powerline palette: `twilight` (default warm purple gradient) or `classic` (256-color palette). |
-| `powerline_style` | `slant` (default), `rounded`, `angled` (arrows), or `flat` (no separator glyphs). |
+| `powerline_style` | `slant` (default), `angled` (arrows), or `flat` (no separator glyphs). Existing configurations that specify `rounded` use `slant`. |
 | `powerline_glyphs` | Toggle special separator glyphs. Use a Powerline-compatible or Nerd Font in **your terminal** if they appear as boxes. |
 | `use_colors`, `colors` | Toggle colors or override colors per field. Use a named theme/basic color, a `#RRGGBB` value, or `null` to use the layout’s base color. |
 | `show_missing` | Show a dash for unavailable values where a placeholder applies. |
 | `gap`, `wrap` | Adjust spacing (0–8) and wrapping in row or strip layouts. Powerline ignores `gap`. |
 
-Powerline glyphs are enabled by default. If your terminal font does not support them, set `"powerline_glyphs": false` to keep the color segments without separators. Set `"use_colors": false` for a plain, dot-separated footer. For a rounded look, set `"powerline_style": "rounded"`. If you register the provider yourself, you can pass `--config <path>` to select an existing configuration file.
+To show colored text on your terminal’s default background, use the row layout in the provider JSON. [Row screenshot](screenshots/codex-statusline-row.png)
+
+```json
+{ "layout": "row", "use_colors": true }
+```
+
+Powerline glyphs are enabled by default. If your terminal font does not support them, set `"powerline_glyphs": false` to keep the color segments without separators. Set `"use_colors": false` in Powerline for a plain, dot-separated footer. If you register the provider yourself, you can pass `--config <path>` to select an existing configuration file.
 
 ## Available fields
 
