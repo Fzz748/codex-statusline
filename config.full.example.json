@@ -22,6 +22,7 @@
     "context_window_size",
     "used_tokens",
     "total_input_tokens",
+    "cache_hit_rate",
     "output_tokens",
     "tps",
     "average_tps",

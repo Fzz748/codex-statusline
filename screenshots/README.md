@@ -2,7 +2,7 @@
 
 [中文说明](#录制说明)
 
-The idle capture uses a real Codex snapshot and the Rust provider directly. The gallery and GIF replay sample counters and Agent states in the official MCP snapshot envelope, through the Rust provider and a real Codex TUI. The replay does not perform inference. Some versions of Codex clip the column layout to one line.
+The recording script explicitly selects `model`, `git_branch`, `context_remaining`, and `tps` so the screenshots are reproducible across different native footer configurations. The idle capture uses a real Codex snapshot and the Rust provider directly. The gallery and GIF replay sample counters and Agent states in the official MCP snapshot envelope, through the Rust provider and a real Codex TUI. The GIF also displays `average_tps` and `agent_state`. The replay does not perform inference. Some versions of Codex clip the column layout to one line.
 
 To regenerate the images on Linux, install Codex CLI 0.171.0 or later, Node.js 18+, Xvfb, xterm, xwininfo, ImageMagick, FFmpeg, and a Nerd Font. In the repository root, run:
 
@@ -32,7 +32,7 @@ On Windows, macOS, or Wayland, use your desktop recorder or OBS to capture the s
 
 ## 录制说明
 
-空闲截图由 Codex 的真实快照和 Rust Provider 直接生成。样式截图和 GIF 在真实的 Codex TUI 中经过 Rust Provider 渲染，速度与 Agent 状态来自按官方 MCP 格式回放的测试快照。部分 Codex 版本的底栏会把 Column 布局截成一行。
+录制脚本显式选用 `model`、`git_branch`、`context_remaining` 和 `tps`，使用不同原生底栏配置也能复现。空闲截图由 Codex 的真实快照和 Rust Provider 直接生成。样式截图和 GIF 在真实的 Codex TUI 中经过 Rust Provider 渲染，速度与 Agent 状态来自按官方 MCP 格式回放的测试快照。GIF 还显示 `average_tps` 和 `agent_state`。部分 Codex 版本的底栏会把 Column 布局截成一行。
 
 在 Linux 上安装 Codex CLI 0.171.0 或更新版本、Node.js 18+、Xvfb、xterm、xwininfo、ImageMagick、FFmpeg 和 Nerd Font，再从仓库根目录运行上面的构建和录制命令。可用第一个参数改输出目录，用 `STATUSLINE_BINARY`、`XVFB`、`XTERM` 指定程序位置。脚本使用临时 Codex 配置、空工作区、回环模型端点和独立 X 显示，不继承认证环境。
 

@@ -1,3 +1,4 @@
+use crate::codex_home;
 use crate::mcp::{NAME, TOOL};
 use std::env;
 use std::error::Error;
@@ -12,7 +13,7 @@ const FEATURE: &str = "tui_extensions_statusline";
 const PROVIDER: &str = "status_line_provider";
 
 pub fn run(activate: bool) -> Result<()> {
-    let codex_home = codex_home()?;
+    let codex_home = codex_home(None)?;
     fs::create_dir_all(&codex_home)?;
     let codex_home = fs::canonicalize(codex_home)?;
     let _lock = lock_installation(&codex_home)?;
@@ -56,7 +57,7 @@ pub fn run(activate: bool) -> Result<()> {
 }
 
 pub fn uninstall(purge: bool) -> Result<()> {
-    let codex_home = match fs::canonicalize(codex_home()?) {
+    let codex_home = match fs::canonicalize(codex_home(None)?) {
         Ok(path) => path,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             println!("{NAME} is already uninstalled.");
@@ -187,17 +188,6 @@ impl CodexConfig {
         }
         Ok(())
     }
-}
-
-fn codex_home() -> Result<PathBuf> {
-    if let Some(path) = env::var_os("CODEX_HOME").filter(|path| !path.is_empty()) {
-        return Ok(path.into());
-    }
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let home = env::var_os(key)
-        .filter(|path| !path.is_empty())
-        .ok_or("cannot resolve Codex home")?;
-    Ok(PathBuf::from(home).join(".codex"))
 }
 
 fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Result<bool> {

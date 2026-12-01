@@ -62,7 +62,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn serve(path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
-    let config = match path {
+    let mut config = match path {
         Some(path) => load_config(&path)?,
         None => {
             let path = env::current_exe()?.with_file_name("config.json");
@@ -73,8 +73,29 @@ fn serve(path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
             }
         }
     };
+    config.inherit_native_fields();
     mcp::serve(io::stdin().lock(), io::stdout().lock(), config)?;
     Ok(())
+}
+
+fn codex_home(provider_executable: Option<&Path>) -> Result<PathBuf, Box<dyn Error>> {
+    if let Some(path) = env::var_os("CODEX_HOME").filter(|path| !path.is_empty()) {
+        return Ok(path.into());
+    }
+    // Codex's stdio environment can omit CODEX_HOME. The installer places
+    // the provider directly inside <Codex home>/codex-statusline/.
+    if let Some(dir) = provider_executable.and_then(Path::parent)
+        && dir.ends_with(mcp::NAME)
+        && let Some(home) = dir.parent()
+        && home.join("config.toml").try_exists()?
+    {
+        return Ok(home.to_path_buf());
+    }
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = env::var_os(key)
+        .filter(|path| !path.is_empty())
+        .ok_or("cannot resolve Codex home")?;
+    Ok(PathBuf::from(home).join(".codex"))
 }
 
 fn load_config(path: &Path) -> Result<render::Config, Box<dyn Error>> {

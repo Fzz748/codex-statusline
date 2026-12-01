@@ -2,14 +2,14 @@
 
 [简体中文](README.zh-CN.md)
 
-A customizable Powerline footer for Codex CLI. The default Twilight slant layout shows the model, Git branch, remaining context, and live output speed.
+A Powerline footer for Codex CLI. By default it displays your supported native status-line fields in their configured order and adds output speed (TPS) at the end, using the Twilight slant style.
 
-![The default Twilight slant footer in an idle Codex CLI session](screenshots/codex-statusline-live-idle.png)
+![An idle Codex CLI session with a four-field Twilight slant footer](screenshots/codex-statusline-live-idle.png)
 
-*Codex CLI 0.172.0-alpha.2 running the Rust provider with its own idle snapshot. Context and output speed are unavailable before the first response.*
+*This Codex CLI 0.172.0-alpha.2 capture uses a real idle snapshot and an explicit selection of model, Git branch, remaining context, and TPS.*
 
 - **Native Codex MCP integration.** Uses the official Custom status line interface over stdio and runs with an unmodified Codex CLI. [Official interface](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
-- **Live and average TPS.** See the recent output rate and the activity-weighted average separately. Choose from 37 fields, including native footer metrics and quota reset times.
+- **Live and average TPS.** See the recent output rate and the activity-weighted average separately. Choose from 38 fields, including native footer metrics, cache hit rate, and quota reset times.
 - **Customizable layouts and Git worktree support.** Two Powerline themes, four separator styles, and four other layouts.
 - **Local and cross-platform.** The provider has no network requests, telemetry, credential access, or session-log reads. Prebuilt packages cover Windows, macOS, and Linux on x86_64 and ARM64.
 
@@ -94,7 +94,7 @@ Codex’s single-line footer can clip multi-line layouts such as `column`. See t
 
 ## Enable and verify
 
-1. Restart Codex and open a new chat. If the footer is already visible, send a prompt to see `tok/s` while Codex generates output.
+1. Restart Codex and open a chat. The footer shows `tok/s` once Codex reports an increase in output tokens against a known count.
 2. If it does not appear, open `/experimental`, enable **Custom status line**, and restart Codex.
 3. Open `/statusline` → **Choose a status line provider** → **Codex Statusline**.
 
@@ -102,7 +102,18 @@ Only one footer provider is displayed at a time. To switch back without uninstal
 
 ## Configure the display
 
-Copy [`config.example.json`](config.example.json) to **`config.json` next to the installed executable**. Editing the file in the cloned repository does not change the installed provider.
+If the provider's `config.json` is absent or omits `fields`, the provider reads `[tui].status_line` once at startup from `config.toml` in the app-server host’s Codex home. It keeps supported fields in order and places `tps` at the end exactly once. Repeated native fields are shown unless they would push the footer over Codex’s rendering limits. Restart Codex to pick up edits to the native list. To customize the style while inheriting that list, copy the [base example](config.example.json) to **`config.json` next to the installed executable**.
+
+The provider uses `CODEX_HOME` when set. If the stdio MCP environment omits it, the installed executable finds the Codex home from its location under `<Codex home>/codex-statusline/`. A standalone binary run from another directory falls back to `~/.codex` (`%USERPROFILE%\.codex` on Windows).
+
+| Field selection | Footer |
+| --- | --- |
+| Native `status_line` is unset | Model with reasoning, current directory, and thread name (when available) are the Codex 0.171.0 defaults. TPS follows them. |
+| Native `status_line = ["git-branch", "context-remaining"]` | Git branch, remaining context, TPS. |
+| Native `status_line = []` | TPS only. |
+| Explicit `fields` array in the provider JSON | Uses the specified fields. Include `"tps"` to see TPS or use `[]` for an empty footer. |
+
+The provider skips unsupported native items such as `pull-request-number` and `task-progress` and reports their names on standard error at startup. [Codex 0.171.0 configuration schema](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/config.schema.json#L5837)
 
 | Platform | Default configuration file |
 | --- | --- |
@@ -111,13 +122,13 @@ Copy [`config.example.json`](config.example.json) to **`config.json` next to the
 
 If `CODEX_HOME` is set, use `$CODEX_HOME/codex-statusline/config.json` on the app-server host instead. Restart Codex after editing the file so the provider reloads it.
 
-This configuration adds both remaining-quota percentages and their countdowns to the default footer.
+To keep the four-field footer shown in the screenshot, set `"fields": ["model", "git_branch", "context_remaining", "tps"]` in the provider JSON. The following example also shows the cache hit rate, quota percentages, and reset countdowns.
 
 ```json
 {
   "layout": "powerline",
   "fields": [
-    "model", "git_branch", "context_remaining", "tps",
+    "model", "git_branch", "context_remaining", "tps", "cache_hit_rate",
     "five_hour_limit", "five_hour_limit_reset_in",
     "weekly_limit", "weekly_limit_reset_in"
   ]
@@ -126,7 +137,7 @@ This configuration adds both remaining-quota percentages and their countdowns to
 
 | Key | What it changes |
 | --- | --- |
-| `fields` | Display order. See [available fields](#available-fields) or [the full configuration example](config.full.example.json). Use `[]` for an empty footer. |
+| `fields` | Optional override for the complete list and its display order. [Available fields](#available-fields) · [Full example](config.full.example.json) |
 | `layout` | `powerline` (default), `strip`, `row`, `column`, or `plain`. |
 | `theme` | Powerline palette: `twilight` (default warm purple gradient) or `classic` (256-color palette). |
 | `powerline_style` | `slant` (default), `rounded`, `angled` (arrows), or `flat` (no separator glyphs). |
@@ -139,19 +150,20 @@ Powerline glyphs are enabled by default. If your terminal font does not support 
 
 ## Available fields
 
-Twilight slant shows `model`, `git_branch`, `context_remaining`, and `tps` by default. Add fields in snake_case to your own configuration. The full example uses a wrapping row. Powerline abbreviates long paths, headlines, and thread labels and compacts optional segments in large selections to fit Codex’s UiTree budget.
+Use the snake_case names below for an explicit provider `fields` list. The full example uses a wrapping row. Powerline abbreviates long paths, headlines, and thread labels and compacts optional segments in large selections to fit Codex’s UiTree budget.
 
 | Group | Configuration names |
 | --- | --- |
 | Model and mode | `model`, `model_with_reasoning`, `reasoning`, `provider`, `fast_mode`, `daybreak`, `raw_output` |
 | Workspace and Git | `current_dir`, `project_name`, `hostname`, `git_branch`, `branch_changes`, `workspace_headline` |
 | Version and access | `codex_version`, `profile`, `permissions`, `approval_mode` |
-| Usage and quotas | `context_remaining`, `context_used`, `context_window_size`, `used_tokens`, `total_input_tokens`, `output_tokens`, `tps`, `average_tps`, `five_hour_limit`, `weekly_limit` |
+| Usage and quotas | `context_remaining`, `context_used`, `context_window_size`, `used_tokens`, `total_input_tokens`, `output_tokens`, `cache_hit_rate`, `tps`, `average_tps`, `five_hour_limit`, `weekly_limit` |
 | Quota resets | `five_hour_limit_reset_at`, `five_hour_limit_reset_in`, `weekly_limit_reset_at`, `weekly_limit_reset_in` |
 | Thread and billing | `agent_state`, `thread_id`, `thread_name`, `thread_title`, `thread_credits`, `estimated_thread_cost` |
 
 - `model_with_reasoning` combines the model with available reasoning and service tier labels, and `fast_mode` shows the current tier. `daybreak_blue` and `daybreak_red` display **Daybreak on**, while `standard` displays **Daybreak off**. The snapshot reports the effective access program and exposes no separate side-conversation flag. An absent program leaves the value unknown.
 - `used_tokens` is cumulative non-cached input plus output. It subtracts cache-read input from total input, saturates that subtraction at zero, and hides a zero total. `context_used` measures occupancy in the current window. Reported zero input, output, credits, or USD cost remain visible.
+- `cache_hit_rate` shows the share of this thread’s cumulative input tokens served from cache. It divides `cache_read_input_tokens` by `total_input_tokens` and displays the result as a percentage. For example, 8,000 cache-read tokens out of 10,000 input tokens display as `Cache 80%`. Cache writes and output tokens do not count as cache hits. A reported zero cache count with positive input yields 0%. If either count is missing or total input is zero, `show_missing` controls whether the field shows a dash or is hidden.
 - `thread_title` uses the reported name when available and falls back to the thread ID. `run_state` and `total_output_tokens` are aliases for `agent_state` and `output_tokens`.
 - `git_branch`, `project_name`, `branch_changes`, `raw_output`, `thread_name`, `workspace_headline`, and `profile` hide when unavailable. Other missing values can use `show_missing`. Missing credits and USD cost are independent.
 - `current_dir` displays the path reported in the snapshot. `project_name` uses the local Git checkout directory, including the root of a linked worktree. `hostname` is the **app-server host’s** OS hostname. A remote TUI can display a different hostname in its built-in footer.
@@ -174,7 +186,7 @@ Quota fields use the 300- and 10080-minute windows in the Codex snapshot. For sn
 
 ## How TPS is measured
 
-Live TPS divides the change in cumulative output tokens by the monotonic time between successive active snapshots. Average TPS divides total observed output by active time. Samples are tracked by thread. Batched updates can produce jumps or brief zeroes. Both rates are estimates based on what Codex reports.
+Codex reports cumulative output tokens in its status-line snapshot. It may report a batch only after a model response ends. The footer divides each increase by the observed active time since the last reported increase. When a reply fits between polls, the poll interval is the only available timing. `tok/s last` keeps the latest estimate visible during gaps and after the reply. `— tok/s` means there is no estimate yet, which can happen before the first token count or when resuming a thread. `average_tps` uses measured active time for the turn and excludes observed tool-waiting intervals. All rates use a monotonic clock and are tracked by thread.
 
 ## Troubleshooting
 

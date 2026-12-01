@@ -7,6 +7,7 @@ const MAX_GAP: Duration = Duration::from_secs(6);
 #[derive(Default, Debug, PartialEq)]
 pub struct Rates {
     pub recent: Option<f64>,
+    pub last: Option<f64>,
     pub average: Option<f64>,
 }
 
@@ -27,6 +28,8 @@ struct Sample {
     activity: Activity,
     tokens: u64,
     elapsed: Duration,
+    unreported: Duration,
+    last: Option<f64>,
 }
 
 impl Tracker {
@@ -66,30 +69,54 @@ impl Tracker {
         let delta = total
             .zip(previous.total)
             .and_then(|(new, old)| new.checked_sub(old));
-        let mut sample = Sample::new(now, total, activity);
-        let mut rates = Rates::default();
-
-        // Start a fresh baseline after a gap, a counter reset, or a ready-to-active edge.
-        if let Some(delta) = delta
-            && interval <= MAX_GAP
-            && activity != Activity::Unknown
-            && !(previous.activity == Activity::Ready && activity != Activity::Ready)
-        {
+        let baseline = Sample::new(now, total, activity);
+        let Some(delta) = delta.filter(|_| {
+            interval <= MAX_GAP
+                && activity != Activity::Unknown
+                && previous.activity != Activity::Unknown
+        }) else {
+            *previous = baseline;
+            return Rates::default();
+        };
+        let mut sample = Sample {
+            last: previous.last,
+            ..baseline
+        };
+        if previous.activity != Activity::Ready || activity == Activity::Ready {
             sample.tokens = previous.tokens;
             sample.elapsed = previous.elapsed;
-            // The first ready/waiting sample may carry the final usage update.
-            if previous.activity == Activity::Active {
+            sample.unreported = previous.unreported;
+        }
+        if previous.activity == Activity::Active {
+            sample.elapsed += interval;
+            sample.unreported += interval;
+        }
+
+        let mut recent = None;
+        if delta > 0 {
+            if !sample.unreported.is_zero() {
+                // Codex can report a whole batch at once, including on the first
+                // idle snapshot. Divide by observed active time since the last batch.
+                let rate = delta as f64 / sample.unreported.as_secs_f64();
+                sample.last = Some(rate);
                 sample.tokens = sample.tokens.saturating_add(delta);
-                sample.elapsed += interval;
-                if activity == Activity::Active {
-                    rates.recent = Some(delta as f64 / interval.as_secs_f64());
+                sample.unreported = Duration::ZERO;
+                if previous.activity == Activity::Active && activity == Activity::Active {
+                    recent = Some(rate);
                 }
-            }
-            if !sample.elapsed.is_zero() {
-                rates.average = Some(sample.tokens as f64 / sample.elapsed.as_secs_f64());
+            } else if previous.activity == Activity::Ready {
+                // A short turn can finish between polls. Only the poll interval
+                // is known in this case, so record an estimate without an active average.
+                sample.last = Some(delta as f64 / interval.as_secs_f64());
             }
         }
 
+        let rates = Rates {
+            recent,
+            last: sample.last,
+            average: (sample.tokens > 0)
+                .then(|| sample.tokens as f64 / sample.elapsed.as_secs_f64()),
+        };
         *previous = sample;
         rates
     }
@@ -103,6 +130,8 @@ impl Sample {
             activity,
             tokens: 0,
             elapsed: Duration::ZERO,
+            unreported: Duration::ZERO,
+            last: None,
         }
     }
 }
@@ -128,13 +157,15 @@ mod tests {
             sample(1, 1010, "thinking"),
             Rates {
                 recent: Some(10.0),
+                last: Some(10.0),
                 average: Some(10.0)
             }
         );
         assert_eq!(
             sample(3, 1010, "working"),
             Rates {
-                recent: Some(0.0),
+                recent: None,
+                last: Some(10.0),
                 average: Some(10.0 / 3.0)
             }
         );
@@ -142,6 +173,7 @@ mod tests {
             sample(4, 1020, "ready"),
             Rates {
                 recent: None,
+                last: Some(10.0 / 3.0),
                 average: Some(5.0)
             }
         );
@@ -149,10 +181,17 @@ mod tests {
             sample(5, 1020, "ready"),
             Rates {
                 recent: None,
+                last: Some(10.0 / 3.0),
                 average: Some(5.0)
             }
         );
-        assert_eq!(sample(6, 1050, "working"), Rates::default());
+        assert_eq!(
+            sample(6, 1020, "working"),
+            Rates {
+                last: Some(10.0 / 3.0),
+                ..Rates::default()
+            }
+        );
     }
 
     #[test]
@@ -195,6 +234,7 @@ mod tests {
             sample(5, 175, "working"),
             Rates {
                 recent: None,
+                last: Some(10.0),
                 average: Some(10.0)
             }
         );
@@ -202,8 +242,68 @@ mod tests {
             sample(6, 195, "working"),
             Rates {
                 recent: Some(20.0),
+                last: Some(20.0),
                 average: Some(15.0)
             }
         );
+    }
+
+    #[test]
+    fn uses_active_time_for_a_batch_reported_after_the_reply() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let mut sample = |seconds, total, agent| {
+            tracker.observe(
+                Some("a"),
+                Some(total),
+                Some(agent),
+                t + Duration::from_secs(seconds),
+            )
+        };
+        assert_eq!(sample(0, 1000, "ready"), Rates::default());
+        for second in 1..=8 {
+            assert_eq!(sample(second, 1000, "working"), Rates::default());
+        }
+        assert_eq!(sample(9, 1000, "ready"), Rates::default());
+        let measured = Rates {
+            recent: None,
+            last: Some(20.0),
+            average: Some(20.0),
+        };
+        assert_eq!(sample(10, 1160, "ready"), measured);
+        assert_eq!(sample(11, 1160, "ready"), measured);
+        assert_eq!(
+            sample(12, 1160, "waiting"),
+            Rates {
+                last: Some(20.0),
+                ..Rates::default()
+            }
+        );
+        assert_eq!(sample(20, 1160, "ready"), Rates::default());
+    }
+
+    #[test]
+    fn estimates_a_short_turn_but_never_assumes_an_unknown_total_is_zero() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let mut sample = |seconds, total, agent| {
+            tracker.observe(
+                Some("a"),
+                total,
+                Some(agent),
+                t + Duration::from_secs(seconds),
+            )
+        };
+        assert_eq!(sample(0, None, "ready"), Rates::default());
+        assert_eq!(sample(1, None, "working"), Rates::default());
+        assert_eq!(sample(2, Some(1000), "ready"), Rates::default());
+        assert_eq!(
+            sample(4, Some(1034), "ready"),
+            Rates {
+                last: Some(17.0),
+                ..Rates::default()
+            }
+        );
+        assert_eq!(sample(5, Some(10), "ready"), Rates::default());
     }
 }

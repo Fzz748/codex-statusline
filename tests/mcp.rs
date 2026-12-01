@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const URI: &str = "ui://codex-statusline/footer";
@@ -11,18 +11,72 @@ fn request(id: Value, method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
 }
 
-fn exchange(input: impl IntoIterator<Item = String>) -> Vec<Value> {
-    exchange_with_config(input, None)
+struct McpHome {
+    root: PathBuf,
+    binary: PathBuf,
+}
+
+impl McpHome {
+    fn new() -> Self {
+        let program = Path::new(env!("CARGO_BIN_EXE_codex-statusline"));
+        let root = program.parent().unwrap();
+        let pid = std::process::id();
+        for index in 0.. {
+            let dir = root.join(format!("codex-statusline-mcp-home-{pid}-{index}"));
+            match fs::create_dir(&dir) {
+                Ok(()) => {
+                    let install_dir = dir.join("codex-statusline");
+                    fs::create_dir(&install_dir).unwrap();
+                    let binary = install_dir.join(program.file_name().unwrap());
+                    // Parallel subprocesses can inherit an open writer to a freshly
+                    // copied executable across fork on Unix, making exec return ETXTBSY.
+                    #[cfg(unix)]
+                    fs::hard_link(program, &binary).unwrap();
+                    #[cfg(not(unix))]
+                    fs::copy(program, &binary).unwrap();
+                    return Self { root: dir, binary };
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("could not create MCP test home: {e}"),
+            }
+        }
+        unreachable!()
+    }
+}
+
+impl Drop for McpHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
 }
 
 fn exchange_with_config(
     input: impl IntoIterator<Item = String>,
     config: Option<&Path>,
 ) -> Vec<Value> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_codex-statusline"));
+    let home = McpHome::new();
+    let (replies, warnings) = exchange_in_home(input, config, &home);
+    assert!(warnings.is_empty(), "{warnings}");
+    replies
+}
+
+fn exchange_in_home(
+    input: impl IntoIterator<Item = String>,
+    config: Option<&Path>,
+    home: &McpHome,
+) -> (Vec<Value>, String) {
+    let mut command = Command::new(&home.binary);
+    command.env("CODEX_HOME", &home.root);
     if let Some(config) = config {
         command.arg("--config").arg(config);
     }
+    exchange_with_command(input, &mut command)
+}
+
+fn exchange_with_command(
+    input: impl IntoIterator<Item = String>,
+    command: &mut Command,
+) -> (Vec<Value>, String) {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -36,12 +90,12 @@ fn exchange_with_config(
     drop(stdin);
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
-    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
-    String::from_utf8(output.stdout)
+    let replies = String::from_utf8(output.stdout)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+        .collect();
+    (replies, String::from_utf8(output.stderr).unwrap())
 }
 
 #[test]
@@ -159,7 +213,13 @@ fn official_discovery_methods_and_footer_envelope() {
         "ref: refs/heads/release/twilight\n",
     )
     .unwrap();
-    let replies = exchange([
+    let config = workspace.join("config.json");
+    fs::write(
+        &config,
+        r#"{"fields":["model","git_branch","context_remaining","tps"]}"#,
+    )
+    .unwrap();
+    let replies = exchange_with_config([
         request(json!("init"), "initialize", json!({"protocolVersion":"2025-06-18"})),
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         request(json!(1), "ping", json!({})),
@@ -182,7 +242,7 @@ fn official_discovery_methods_and_footer_envelope() {
         read(7, json!({"thread":{"id":"b","model":{"display_name":"Different","provider":"other"},
             "workspace":{"cwd":&workspace}}})),
         read(8, json!({"thread":{"id":"a","model":{"display_name":"GPT Test"}}})),
-    ].into_iter().map(|message| message.to_string()));
+    ].into_iter().map(|message| message.to_string()), Some(&config));
     fs::remove_dir_all(workspace).unwrap();
     assert_eq!(replies.len(), 9);
     assert_eq!(replies[0]["id"], "init");
@@ -263,20 +323,23 @@ fn official_discovery_methods_and_footer_envelope() {
 
 #[test]
 fn protocol_errors_preserve_ids_and_allow_following_requests() {
-    let replies = exchange([
-        "{".to_owned(),
-        "[]".to_owned(),
-        json!({"jsonrpc":"3","id":2,"method":"ping"}).to_string(),
-        request(json!({"bad":"id"}), "ping", json!({})).to_string(),
-        request(json!("unknown"), "unknown/method", json!({})).to_string(),
-        request(json!(5), "tools/call", json!({"name":"invalid"})).to_string(),
-        request(json!(6), "resources/read", json!({"uri":"ui://unknown"})).to_string(),
-        request(json!(7), "resources/read", json!(23)).to_string(),
-        json!({"jsonrpc":"2.0","method":"future/notification"}).to_string(),
-        " ".repeat(1024 * 1024 + 1),
-        request(json!(8), "initialize", json!({"protocolVersion":"future"})).to_string(),
-        request(json!(9), "resources/read", json!({"uri":URI})).to_string(),
-    ]);
+    let replies = exchange_with_config(
+        [
+            "{".to_owned(),
+            "[]".to_owned(),
+            json!({"jsonrpc":"3","id":2,"method":"ping"}).to_string(),
+            request(json!({"bad":"id"}), "ping", json!({})).to_string(),
+            request(json!("unknown"), "unknown/method", json!({})).to_string(),
+            request(json!(5), "tools/call", json!({"name":"invalid"})).to_string(),
+            request(json!(6), "resources/read", json!({"uri":"ui://unknown"})).to_string(),
+            request(json!(7), "resources/read", json!(23)).to_string(),
+            json!({"jsonrpc":"2.0","method":"future/notification"}).to_string(),
+            " ".repeat(1024 * 1024 + 1),
+            request(json!(8), "initialize", json!({"protocolVersion":"future"})).to_string(),
+            request(json!(9), "resources/read", json!({"uri":URI})).to_string(),
+        ],
+        None,
+    );
     let errors: Vec<_> = replies[..9]
         .iter()
         .map(|reply| reply["error"]["code"].as_i64().unwrap())
@@ -291,7 +354,7 @@ fn protocol_errors_preserve_ids_and_allow_following_requests() {
     assert_eq!(replies[6]["id"], 6);
     assert_eq!(replies[8]["id"], Value::Null);
     assert_eq!(replies[9]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(powerline_labels(&footer(&replies[10]))[0], "✦ Codex");
+    assert_supported_ui(&footer(&replies[10]));
 }
 
 #[test]
@@ -335,4 +398,208 @@ fn quota_resets_use_snapshot_windows_in_the_mcp_response() {
             "W Reset —"
         ]
     );
+}
+
+fn startup_request(id: u64) -> String {
+    read(
+        id,
+        json!({
+            "thread": {
+                "id":"t", "name":"Demo",
+                "workspace":{"cwd":"/demo"},
+                "model":{"display_name":"Model","provider":"acme","reasoning_level":"high"},
+                "agent":{"state":"working"},
+                "usage":{"total":{"output_tokens":12}}
+            }
+        }),
+    )
+    .to_string()
+}
+
+#[test]
+fn defaults_follow_codex_and_reloading_native_config_can_leave_only_tps() {
+    let home = McpHome::new();
+    let config = home.root.join("config.toml");
+    let start = || {
+        let (replies, warnings) = exchange_in_home([startup_request(1)], None, &home);
+        assert!(warnings.is_empty(), "{warnings}");
+        powerline_labels(&footer(&replies[0]))
+    };
+    let defaults = ["Model high", "/demo", "Demo", "—\u{a0}tok/s"];
+    assert_eq!(start(), defaults);
+    assert!(!config.exists());
+    let unnamed = read(
+        1,
+        json!({"thread":{
+            "id":"unnamed-thread-id", "model":{"id":"Model"}, "workspace":{"cwd":"/demo"}
+        }}),
+    );
+    let (replies, warnings) = exchange_in_home([unnamed.to_string()], None, &home);
+    assert!(warnings.is_empty(), "{warnings}");
+    assert_eq!(
+        powerline_labels(&footer(&replies[0])),
+        ["Model", "/demo", "—\u{a0}tok/s"]
+    );
+    for (contents, expected) in [
+        ("[tui]\ntheme = 'dark'\n", defaults.as_slice()),
+        ("[tui]\nstatus_line = []\n", &["—\u{a0}tok/s"][..]),
+    ] {
+        fs::write(&config, contents).unwrap();
+        assert_eq!(start(), expected);
+        assert_eq!(fs::read(&config).unwrap(), contents.as_bytes());
+    }
+}
+
+#[test]
+fn installed_provider_finds_its_codex_home_when_the_launcher_filters_environment() {
+    let home = McpHome::new();
+    let user_home = home.root.join("unrelated-user-home");
+    let decoy = user_home.join(".codex");
+    let explicit = home.root.join("explicit-codex-home");
+    fs::create_dir_all(&decoy).unwrap();
+    fs::create_dir(&explicit).unwrap();
+    for (dir, field) in [
+        (&home.root, "thread-name"),
+        (&decoy, "thread-id"),
+        (&explicit, "current-dir"),
+    ] {
+        fs::write(
+            dir.join("config.toml"),
+            format!("[tui]\nstatus_line = [\"{field}\"]\n"),
+        )
+        .unwrap();
+    }
+    for (codex_home, expected) in [(None, "Demo"), (Some(&explicit), "/demo")] {
+        let mut command = Command::new(&home.binary);
+        command
+            .env_remove("CODEX_HOME")
+            .env("HOME", &user_home)
+            .env("USERPROFILE", &user_home);
+        if let Some(path) = codex_home {
+            command.env("CODEX_HOME", path);
+        }
+        let (replies, warnings) = exchange_with_command([startup_request(1)], &mut command);
+        assert!(warnings.is_empty(), "{warnings}");
+        assert_eq!(
+            powerline_labels(&footer(&replies[0])),
+            [expected, "—\u{a0}tok/s"]
+        );
+    }
+}
+
+#[test]
+fn cache_hit_rate_uses_reported_input_counts_and_preserves_zero() {
+    let home = McpHome::new();
+    let config = home.binary.with_file_name("config.json");
+    let totals = [
+        json!({"cache_read_input_tokens":80, "total_input_tokens":100, "output_tokens":400}),
+        json!({"cache_read_input_tokens":0, "total_input_tokens":100}),
+        json!({"cache_read_input_tokens":0, "total_input_tokens":0}),
+        json!({"total_input_tokens":100}),
+        json!({"cache_read_input_tokens":80}),
+    ];
+    for show_missing in [true, false] {
+        fs::write(
+            &config,
+            json!({"fields":["cache_hit_rate"], "layout":"plain", "show_missing":show_missing})
+                .to_string(),
+        )
+        .unwrap();
+        let reads = totals.iter().enumerate().map(|(i, total)| {
+            read(i as u64 + 1, json!({"thread":{"usage":{"total":total}}})).to_string()
+        });
+        let (replies, warnings) = exchange_in_home(reads, None, &home);
+        assert!(warnings.is_empty(), "{warnings}");
+        let missing = if show_missing {
+            json!("Cache —")
+        } else {
+            Value::Null
+        };
+        assert_eq!(
+            replies.iter().map(footer).collect::<Vec<_>>(),
+            [
+                json!("Cache 80%"),
+                json!("Cache 0%"),
+                missing.clone(),
+                missing.clone(),
+                missing
+            ]
+        );
+    }
+}
+
+#[test]
+fn inherits_supported_native_items_in_order_and_warns_once_at_startup() {
+    let home = McpHome::new();
+    let native = home.root.join("config.toml");
+    let contents = r#"# user comment
+[tui]
+status_line = [
+    "tps", "run-state", "task-progress", "thread-name", "model-name", "pull-request-number",
+    "total-output-tokens", "future-field", "status", "session-id", "thread-name",
+    "model-provider", "provider", "tps",
+]
+"#;
+    fs::write(&native, contents).unwrap();
+    let plugin = home.binary.with_file_name("style.json");
+    fs::write(&plugin, r#"{"layout":"plain","gap":1}"#).unwrap();
+    let (replies, warnings) = exchange_in_home(
+        [startup_request(1), startup_request(2)],
+        Some(&plugin),
+        &home,
+    );
+    assert_eq!(replies.len(), 2);
+    for reply in &replies {
+        assert_eq!(
+            footer(reply),
+            "Agent working Demo Model Out 12 Agent working Thread t Demo Provider acme Provider acme TPS —"
+        );
+    }
+    for unsupported in ["task-progress", "pull-request-number", "future-field"] {
+        assert_eq!(warnings.matches(unsupported).count(), 1, "{warnings}");
+    }
+    assert_eq!(fs::read(&native).unwrap(), contents.as_bytes());
+}
+
+#[test]
+fn explicit_plugin_fields_bypass_native_configuration_entirely() {
+    let home = McpHome::new();
+    let native = home.root.join("config.toml");
+    let invalid = "[tui\n";
+    fs::write(&native, invalid).unwrap();
+    let plugin = home.binary.with_file_name("config.json");
+    for (fields, expected) in [
+        (json!(["thread_name", "model"]), json!("Demo Model")),
+        (json!([]), Value::Null),
+    ] {
+        fs::write(
+            &plugin,
+            json!({"fields":fields,"layout":"plain","gap":1}).to_string(),
+        )
+        .unwrap();
+        let (replies, warnings) = exchange_in_home([startup_request(1)], None, &home);
+        assert!(warnings.is_empty(), "{warnings}");
+        assert_eq!(footer(&replies[0]), expected);
+        assert_eq!(fs::read(&native).unwrap(), invalid.as_bytes());
+    }
+}
+
+#[test]
+fn invalid_native_configuration_falls_back_without_echoing_values() {
+    let home = McpHome::new();
+    let native = home.root.join("config.toml");
+    for contents in [
+        "some_unrelated_key = 'private-test-value' invalid TOML",
+        "[tui]\nstatus_line = 'private-test-value'\n",
+    ] {
+        fs::write(&native, contents).unwrap();
+        let (replies, warnings) = exchange_in_home([startup_request(1)], None, &home);
+        assert!(!warnings.is_empty());
+        assert!(!warnings.contains("private-test-value"));
+        assert_eq!(
+            powerline_labels(&footer(&replies[0])),
+            ["Model high", "/demo", "Demo", "—\u{a0}tok/s"]
+        );
+        assert_eq!(fs::read(&native).unwrap(), contents.as_bytes());
+    }
 }

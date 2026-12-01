@@ -1,10 +1,4 @@
 {
-  "fields": [
-    "model",
-    "git_branch",
-    "context_remaining",
-    "tps"
-  ],
   "layout": "powerline",
   "gap": 2,
   "wrap": true,

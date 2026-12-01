@@ -140,12 +140,22 @@ impl<'a> Snapshot<'a> {
         self.thread["usage"]["total"]["total_input_tokens"].as_u64()
     }
 
+    fn cache_read_input_tokens(&self) -> Option<u64> {
+        self.thread["usage"]["total"]["cache_read_input_tokens"].as_u64()
+    }
+
+    pub fn cache_hit_rate(&self) -> Option<f64> {
+        let total = self.input_tokens()?;
+        let cached = self.cache_read_input_tokens()?;
+        (total > 0 && cached <= total).then(|| 100.0 * cached as f64 / total as f64)
+    }
+
     pub fn output_tokens(&self) -> Option<u64> {
         self.thread["usage"]["total"]["output_tokens"].as_u64()
     }
 
     pub fn used_tokens(&self) -> Option<u64> {
-        let cached = self.thread["usage"]["total"]["cache_read_input_tokens"].as_u64()?;
+        let cached = self.cache_read_input_tokens()?;
         Some(
             self.input_tokens()?
                 .saturating_sub(cached)
@@ -295,6 +305,46 @@ mod tests {
         assert_eq!(snapshot.context_used(), Some(25.0));
         data["thread"]["usage"]["total"]["cache_read_input_tokens"] = Value::Null;
         assert_eq!(Snapshot::new(&data).used_tokens(), None);
+    }
+
+    #[test]
+    fn cache_hit_rate_uses_only_reported_cache_reads_and_total_input() {
+        for (total, expected) in [
+            (
+                json!({"total_input_tokens":200,"cache_read_input_tokens":125,
+                "cache_write_input_tokens":50,"output_tokens":900}),
+                Some(62.5),
+            ),
+            (
+                json!({"total_input_tokens":100,"cache_read_input_tokens":0}),
+                Some(0.0),
+            ),
+            (
+                json!({"total_input_tokens":u64::MAX,"cache_read_input_tokens":u64::MAX}),
+                Some(100.0),
+            ),
+            (
+                json!({"total_input_tokens":0,"cache_read_input_tokens":0}),
+                None,
+            ),
+            (
+                json!({"total_input_tokens":10,"cache_read_input_tokens":11}),
+                None,
+            ),
+            (
+                json!({"total_input_tokens":10,"cache_read_input_tokens":null}),
+                None,
+            ),
+            (
+                json!({"total_input_tokens":10,"cache_read_input_tokens":"1"}),
+                None,
+            ),
+            (json!({"cache_read_input_tokens":8}), None),
+            (Value::Null, None),
+        ] {
+            let data = json!({"thread":{"usage":{"total":total}}});
+            assert_eq!(Snapshot::new(&data).cache_hit_rate(), expected, "{data}");
+        }
     }
 
     #[test]
