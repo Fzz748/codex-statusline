@@ -140,6 +140,7 @@ enum PowerlineValue {
     Text(String),
     Context(f64),
     Tps(f64),
+    LastTps(f64),
     Missing,
 }
 
@@ -344,7 +345,10 @@ impl Config {
                     Field::ContextRemaining => {
                         snapshot.context_remaining().map(PowerlineValue::Context)
                     }
-                    Field::Tps => rates.recent.map(PowerlineValue::Tps),
+                    Field::Tps => rates
+                        .recent
+                        .map(PowerlineValue::Tps)
+                        .or_else(|| rates.last.map(PowerlineValue::LastTps)),
                     _ => self
                         .field_value(field, snapshot, rates, now)
                         .map(PowerlineValue::Text),
@@ -460,6 +464,10 @@ impl Config {
             PowerlineValue::Tps(value) => {
                 vec![text(&format!("{value:.1}\u{a0}tok/s"), muted, None)]
             }
+            PowerlineValue::LastTps(value) => vec![
+                text(&format!("{value:.1}"), foreground, None),
+                text("\u{a0}tok/s\u{a0}last", muted, None),
+            ],
             PowerlineValue::Missing if field == Field::ContextRemaining => {
                 vec![text("ctx —", muted, None)]
             }
@@ -718,7 +726,10 @@ impl Field {
             Self::Profile => snapshot.profile().map(str::to_owned),
             Self::Permissions => snapshot.permissions().map(str::to_owned),
             Self::ApprovalMode => snapshot.approval_mode().map(str::to_owned),
-            Self::Tps => rates.recent.map(|value| format!("{value:.1}")),
+            Self::Tps => rates
+                .recent
+                .map(|value| format!("{value:.1}"))
+                .or_else(|| rates.last.map(|value| format!("{value:.1} last"))),
             Self::AverageTps => rates.average.map(|value| format!("{value:.1}")),
             Self::OutputTokens => snapshot.output_tokens().map(format_tokens),
             Self::TotalInputTokens => snapshot.input_tokens().map(format_tokens),
@@ -1016,6 +1027,7 @@ mod tests {
         let rates = Rates {
             recent: Some(40.0),
             average: Some(35.0),
+            ..Rates::default()
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         while config
@@ -1137,7 +1149,7 @@ mod tests {
                 Snapshot::new(&data),
                 Rates {
                     recent: Some(30.0),
-                    average: None,
+                    ..Rates::default()
                 },
             );
             let children = tree["children"].as_array().unwrap();
@@ -1333,7 +1345,7 @@ mod tests {
             Snapshot::new(&Value::Null),
             Rates {
                 recent: Some(0.0),
-                average: None,
+                ..Rates::default()
             },
         );
         let children = tree["children"].as_array().unwrap();
@@ -1357,6 +1369,37 @@ mod tests {
         assert_eq!(
             children[3],
             segment_row(None, vec![text("\u{e0b0}", Some("#D7AF5F"), None)])
+        );
+    }
+
+    #[test]
+    fn tps_marks_the_last_measurement_and_prefers_a_live_sample() {
+        let snapshot = Snapshot::new(&Value::Null);
+        let last = Rates {
+            last: Some(12.5),
+            ..Rates::default()
+        };
+        let plain: Config =
+            serde_json::from_value(json!({"layout":"plain","fields":["tps"]})).unwrap();
+        assert_eq!(
+            plain.render(Snapshot::new(&Value::Null), Rates { ..last }),
+            "TPS 12.5 last"
+        );
+        let powerline = Config::default();
+        let tree = powerline.render(snapshot, Rates { ..last });
+        let tps = &tree["children"][5]["children"][1]["children"];
+        assert_eq!(tps[0]["children"][0], "12.5");
+        assert!(tps[0]["props"]["weight"].is_null());
+        assert_eq!(tps[1]["children"][0], "\u{a0}tok/s\u{a0}last");
+        assert_eq!(
+            plain.render(
+                Snapshot::new(&Value::Null),
+                Rates {
+                    recent: Some(20.0),
+                    ..last
+                }
+            ),
+            "TPS 20.0"
         );
     }
 

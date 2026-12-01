@@ -94,7 +94,7 @@ Codex’s single-line footer can clip multi-line layouts such as `column`. See t
 
 ## Enable and verify
 
-1. Restart Codex and open a new chat. If the footer is already visible, send a prompt to see `tok/s` while Codex generates output.
+1. Restart Codex and open a chat. The footer shows `tok/s` once Codex reports an increase in output tokens against a known count.
 2. If it does not appear, open `/experimental`, enable **Custom status line**, and restart Codex.
 3. Open `/statusline` → **Choose a status line provider** → **Codex Statusline**.
 
@@ -174,7 +174,7 @@ Quota fields use the 300- and 10080-minute windows in the Codex snapshot. For sn
 
 ## How TPS is measured
 
-Live TPS divides the change in cumulative output tokens by the monotonic time between successive active snapshots. Average TPS divides total observed output by active time. Samples are tracked by thread. Batched updates can produce jumps or brief zeroes. Both rates are estimates based on what Codex reports.
+Codex reports cumulative output tokens in its status-line snapshot. It may report a batch only after a model response ends. The footer divides each increase by the observed active time since the last reported increase. When a reply fits between polls, the poll interval is the only available timing. `tok/s last` keeps the latest estimate visible during gaps and after the reply. `— tok/s` means there is no estimate yet, which can happen before the first token count or when resuming a thread. `average_tps` uses measured active time for the turn and excludes observed tool-waiting intervals. All rates use a monotonic clock and are tracked by thread.
 
 ## Troubleshooting
 

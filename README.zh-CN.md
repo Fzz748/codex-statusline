@@ -94,7 +94,7 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 ## 启用和验证
 
-1. 重启 Codex，打开一个新对话。如果底栏已经出现，发一条消息，生成时观察 `tok/s`。
+1. 重启 Codex，打开一个对话。Codex 报告的输出 token 计数有可计算的增量后，底栏会显示 `tok/s`。
 2. 如果底栏没有出现，在 `/experimental` 启用 **Custom status line**，再重启 Codex。
 3. 打开 `/statusline` → **Choose a status line provider** → **Codex Statusline**。
 
@@ -174,7 +174,7 @@ Twilight 斜切默认显示 `model`、`git_branch`、`context_remaining` 和 `tp
 
 ## TPS 怎么算
 
-实时 TPS 用相邻工作快照的累计输出 token 差值除以单调时钟测出的间隔。平均 TPS 用观察到的总输出除以工作时长。样本按会话区分。Codex 集中上报时，数值可能跳动或短暂归零。两项都是根据 Codex 快照得到的估算值。
+Codex 的底栏快照提供累计输出 token，有时整批计数会在模型回复结束后才上报。底栏用每批输出增量除以上次计数增长后观察到的工作时长。回复如果短到落在两次轮询之间，就用轮询间隔估算。等候更新或回复结束后，底栏用 `tok/s last` 保留最近一次估算。`— tok/s` 表示尚无可用估算，例如第一次收到计数之前或恢复会话时。`average_tps` 使用本轮观察到的工作时长，排除已识别的工具等待。所有速率使用单调时钟，按会话单独记录。
 
 ## 排查
 
