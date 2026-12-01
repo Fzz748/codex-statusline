@@ -100,11 +100,11 @@ sleep 3
 import -window "$window" -strip -gravity South -crop 0x244+0+0 +repage "$output/codex-statusline-live-idle.png"
 close_terminal
 
-for view in twilight-slant classic-slant twilight-rounded twilight-angled twilight-flat strip row column plain; do
+for view in twilight-slant classic-slant twilight-angled twilight-flat strip row column plain; do
     theme=twilight layout=powerline style=slant selection=$fields
     case "$view" in
         classic-slant) theme=classic ;;
-        twilight-rounded|twilight-angled|twilight-flat) style=${view#*-} ;;
+        twilight-angled|twilight-flat) style=${view#*-} ;;
         strip|row|column|plain) layout=$view ;;
     esac
     open_terminal "codex-statusline-$view" "$theme" "$layout" "$style" gallery "$selection"

@@ -488,6 +488,31 @@ fn installed_provider_finds_its_codex_home_when_the_launcher_filters_environment
 }
 
 #[test]
+fn colored_row_renders_only_foreground_text_in_native_field_order() {
+    let home = McpHome::new();
+    fs::write(
+        home.root.join("config.toml"),
+        "[tui]\nstatus_line = ['thread-name', 'model']\n",
+    )
+    .unwrap();
+    fs::write(
+        home.binary.with_file_name("config.json"),
+        r##"{"layout":"row","use_colors":true,"gap":1,"wrap":false,"colors":{"thread_name":"#CBA6F7"}}"##,
+    )
+    .unwrap();
+    let (replies, warnings) = exchange_in_home([startup_request(1)], None, &home);
+    assert!(warnings.is_empty(), "{warnings}");
+    assert_eq!(
+        footer(&replies[0]),
+        json!({"type":"row","props":{"gap":1,"wrap":"nowrap"},"children":[
+            {"type":"text","props":{"color":"#CBA6F7"},"children":["Demo"]},
+            {"type":"text","props":{"color":"status-model"},"children":["Model"]},
+            {"type":"text","props":{"color":"status-usage"},"children":["TPS —"]}
+        ]})
+    );
+}
+
+#[test]
 fn cache_hit_rate_uses_reported_input_counts_and_preserves_zero() {
     let home = McpHome::new();
     let config = home.binary.with_file_name("config.json");
