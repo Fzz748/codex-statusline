@@ -8,9 +8,11 @@
 
 *截图来自 Codex CLI 0.172.0-alpha.2 的真实空闲快照。录制时手动选择了模型、Git 分支、上下文余量和 TPS 四项。*
 
+## 功能
+
 - **原生 Codex MCP 集成。** 通过 stdio 使用官方 Custom status line 接口，无需修改 Codex CLI。[官方接口](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **实时和平均 TPS。** 分别显示近期输出速度和按工作时长计算的平均吞吐量。可选 38 个字段，涵盖原生底栏指标、缓存命中率和额度重置时间。
-- **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、四种分隔样式，以及四种其他布局。
+- **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、三种分隔样式，以及四种其他布局。
 - **本地运行、跨平台。** Provider 无网络请求、遥测、凭据访问或会话日志读取。Windows、macOS、Linux 的 x86_64 和 ARM64 均有预编译支持。
 
 ## 快速安装
@@ -33,68 +35,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -A
 
 Windows 的执行策略只作用于当前启动的子进程。两种安装器均默认选择最新稳定版本，校验安装包的 SHA-256，并在 `CODEX_HOME`（默认 `~/.codex`）中注册 Provider。省略 `--activate` 或 `-Activate` 可以只注册。激活时会保留明确关闭的实验开关和已有的 Provider 选择。安装结束后会打印可执行文件、Codex 全局配置和 Provider 配置的路径。
 
-### 更新或回退
+## 首次使用
 
-重新执行快速安装命令即可更新，已有 `config.json` 会保留。如果 Windows 提示程序正在被占用，请退出 Codex，结束仍在运行的 `codex-statusline.exe`，再重试。要安装指定版本，将下面的 `v0.1.0` 替换成已有的 Release 标签：
-
-```sh
-sh ./install-release.sh --version v0.1.0
-```
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Version v0.1.0
-```
-
-### 卸载
-
-在安装时使用的同一个 `CODEX_HOME` 下运行对应命令。卸载器移除项目自己的 MCP 注册和可执行文件，只有当前选中 Codex Statusline 时才切回原生底栏，默认保留显示配置。
-
-```sh
-sh ./install-release.sh --uninstall
-# 同时删除显示配置
-sh ./install-release.sh --uninstall --purge
-```
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall
-# 同时删除显示配置
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall -Purge
-```
-
-如果旧程序还没有卸载命令，先安装当前版本。如果曾手动删除可执行文件，用当前版本的另一份可执行文件运行 `--uninstall` 清除注册。
-
-<details>
-<summary>从源码安装</summary>
-
-需要 Git 和稳定版 Rust（1.89 或更新版本，含 Cargo）。
-
-```sh
-git clone https://github.com/Fzz748/codex-statusline.git
-cd codex-statusline
-cargo run --release --locked -- --install --activate
-```
-
-这些命令在 PowerShell 中也可运行。仓库还提供 [Shell 构建脚本](scripts/install.sh)和 [PowerShell 构建脚本](scripts/install.ps1)。
-
-</details>
-
-## 布局与动态指标
-
-![Codex TUI 中 Agent 状态、实时与平均 TPS 和上下文余量动态变化](screenshots/codex-statusline-motion.gif)
-
-*GIF 和样式图使用真实 Codex TUI 与 Rust 渲染器，指标来自测试快照的回放。数字用于演示工作时的显示效果，不代表实测推理速度。*
-
-| Twilight 与 Classic | Powerline 变体 | 其他布局 |
-| --- | --- | --- |
-| [Twilight 斜切](screenshots/codex-statusline-twilight-slant.png) | [圆角](screenshots/codex-statusline-twilight-rounded.png) | [色带 Strip](screenshots/codex-statusline-strip.png) |
-| [Classic 斜切](screenshots/codex-statusline-classic-slant.png) | [箭头](screenshots/codex-statusline-twilight-angled.png) | [横排 Row](screenshots/codex-statusline-row.png) |
-| | [平接](screenshots/codex-statusline-twilight-flat.png) | [竖排 Column](screenshots/codex-statusline-column.png) · [纯文本 Plain](screenshots/codex-statusline-plain.png) |
-
-Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明](screenshots/README.md)，可重录样式图，也可以自行录制使用真实推理数据的演示。
-
-## 启用和验证
-
-1. 重启 Codex，打开一个对话。Codex 报告的输出 token 计数有可计算的增量后，底栏会显示 `tok/s`。
+1. 在仓库里重启 Codex，请它总结当前改动但不要修改文件。底栏会保留你原来选的字段。有输出计数后可看到 `tok/s`；回复结束后，`tok/s last` 会保留最近一次估算值。
 2. 如果底栏没有出现，在 `/experimental` 启用 **Custom status line**，再重启 Codex。
 3. 打开 `/statusline` → **Choose a status line provider** → **Codex Statusline**。
 
@@ -140,13 +83,37 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 | `fields` | 可选，显式指定完整字段列表及显示顺序。[可用字段](#可用字段) · [完整配置示例](config.full.example.json) |
 | `layout` | `powerline`（默认）、`strip`、`row`、`column` 或 `plain`。 |
 | `theme` | Powerline 配色：`twilight`（默认暖紫渐变）或 `classic`（经典 256 色）。 |
-| `powerline_style` | `slant`（默认斜切）、`rounded`（圆角）、`angled`（箭头）或 `flat`（平接）。 |
+| `powerline_style` | `slant`（默认斜切）、`angled`（箭头）或 `flat`（平接）。旧配置里的 `rounded` 会回退到 `slant`。 |
 | `powerline_glyphs` | 切换专用分隔字形。如果显示成方框，把**终端字体**改为兼容 Powerline 的字体或 Nerd Font。 |
 | `use_colors`、`colors` | 开关彩色显示，或按字段覆盖颜色。支持主题色、基本颜色名、`#RRGGBB`，或用 `null` 沿用布局的基础颜色。 |
 | `show_missing` | 为支持占位的缺失值显示横线。 |
 | `gap`、`wrap` | 调整间距（0–8），以及横排或色带布局是否换行。Powerline 不使用 `gap`。 |
 
-默认开启 `powerline_glyphs`。如果终端字体不支持这些字形，可设为 `false` 保留彩色分段，或设 `"use_colors": false` 改用圆点分隔。想用圆角，把 `powerline_style` 改成 `rounded`。手动注册时可传入 `--config <路径>`，指定一个已存在的配置文件。
+默认开启 `powerline_glyphs`。如果终端字体不支持这些字形，可设为 `false` 保留彩色分段，或设 `"use_colors": false` 改用圆点分隔。手动注册时可传入 `--config <路径>`，指定一个已存在的配置文件。
+
+## 布局与动态指标
+
+![Codex Statusline 的四种样式对照：斜切、箭头、平接和文字横排](screenshots/codex-statusline-style-comparison.png)
+
+*前三种使用 `layout: "powerline"`，并将 `powerline_style` 分别设为 `slant`、`angled` 或 `flat`；最后一种使用 `layout: "row"`。图中数值仅用于示例。*
+
+如果想保留终端背景、只给文字上色，在插件配置里用下面的横排示例。它仍会沿用原生字段。
+
+```json
+{ "layout": "row", "use_colors": true }
+```
+
+![Codex TUI 中 Agent 状态、实时与平均 TPS 和上下文余量动态变化](screenshots/codex-statusline-motion.gif)
+
+*GIF 和样式图使用真实 Codex TUI 与 Rust 渲染器，指标来自测试快照的回放。数字用于演示工作时的显示效果，不代表实测推理速度。*
+
+| Twilight 与 Classic | Powerline 变体 | 其他布局 |
+| --- | --- | --- |
+| [Twilight 斜切](screenshots/codex-statusline-twilight-slant.png) | [箭头](screenshots/codex-statusline-twilight-angled.png) | [色带 Strip](screenshots/codex-statusline-strip.png) |
+| [Classic 斜切](screenshots/codex-statusline-classic-slant.png) | [平接](screenshots/codex-statusline-twilight-flat.png) | [横排 Row](screenshots/codex-statusline-row.png) |
+| | | [竖排 Column](screenshots/codex-statusline-column.png) · [纯文本 Plain](screenshots/codex-statusline-plain.png) |
+
+Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明](screenshots/README.md)，可重录样式图，也可以自行录制使用真实推理数据的演示。
 
 ## 可用字段
 
@@ -193,6 +160,53 @@ Codex 的底栏快照提供累计输出 token，有时整批计数会在模型�
 - **菜单没有 Codex Statusline：** 用 `codex features list` 检查是否有 `tui_extensions_statusline`。在 app-server 所在机器用 `codex mcp list` 确认是否注册，再重启 Codex、打开新对话。
 - **底栏停止刷新：** 按 **F2** 查看错误，再重新选择 **Codex Statusline** 恢复轮询。
 
+## 更新、回退与卸载
+
+### 更新或回退
+
+重新执行快速安装命令即可更新，已有 `config.json` 会保留。如果 Windows 提示程序正在被占用，请退出 Codex，结束仍在运行的 `codex-statusline.exe`，再重试。要安装指定版本，将下面的 `v0.1.0` 替换成已有的 Release 标签：
+
+```sh
+sh ./install-release.sh --version v0.1.0
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Version v0.1.0
+```
+
+### 卸载
+
+在安装时使用的同一个 `CODEX_HOME` 下运行对应命令。卸载器移除项目自己的 MCP 注册和可执行文件，只有当前选中 Codex Statusline 时才切回原生底栏，默认保留显示配置。
+
+```sh
+sh ./install-release.sh --uninstall
+# 同时删除显示配置
+sh ./install-release.sh --uninstall --purge
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall
+# 同时删除显示配置
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall -Purge
+```
+
+如果旧程序还没有卸载命令，先安装当前版本。如果曾手动删除可执行文件，用当前版本的另一份可执行文件运行 `--uninstall` 清除注册。
+
+<details>
+<summary>从源码安装</summary>
+
+需要 Git 和稳定版 Rust（1.89 或更新版本，含 Cargo）。
+
+```sh
+git clone https://github.com/Fzz748/codex-statusline.git
+cd codex-statusline
+cargo run --release --locked -- --install --activate
+```
+
+这些命令在 PowerShell 中也可运行。仓库还提供 [Shell 构建脚本](scripts/install.sh)和 [PowerShell 构建脚本](scripts/install.ps1)。
+
+</details>
+
 ## 发布目标
 
 与 `Cargo.toml` 版本一致的 `v*` 标签会启动六平台 [Release 工作流](.github/workflows/release.yml)。手动运行工作流会构建并上传 Actions 产物供检查。推送标签后，GitHub 会在全部检查通过时创建 Release。
@@ -217,4 +231,11 @@ sh tests/install-release.sh
 
 Windows 上完成 Release 构建后，运行 `pwsh -NoProfile -File tests/install-release.ps1`。
 
-采用 [MIT 许可证](LICENSE)。Powerline 布局参考了 [ccstatusline](https://github.com/sirmalloc/ccstatusline)。
+## 相关项目
+
+- [Codex Custom status line](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)：本插件使用的官方接口。
+- [ccstatusline](https://github.com/sirmalloc/ccstatusline)：Powerline 样式的灵感来源。
+
+## 许可证
+
+[MIT](LICENSE)。

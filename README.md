@@ -8,9 +8,11 @@ A Powerline footer for Codex CLI. By default it displays your supported native s
 
 *This Codex CLI 0.172.0-alpha.2 capture uses a real idle snapshot and an explicit selection of model, Git branch, remaining context, and TPS.*
 
+## Features
+
 - **Native Codex MCP integration.** Uses the official Custom status line interface over stdio and runs with an unmodified Codex CLI. [Official interface](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **Live and average TPS.** See the recent output rate and the activity-weighted average separately. Choose from 38 fields, including native footer metrics, cache hit rate, and quota reset times.
-- **Customizable layouts and Git worktree support.** Two Powerline themes, four separator styles, and four other layouts.
+- **Customizable layouts and Git worktree support.** Two Powerline themes, three separator styles, and four other layouts.
 - **Local and cross-platform.** The provider has no network requests, telemetry, credential access, or session-log reads. Prebuilt packages cover Windows, macOS, and Linux on x86_64 and ARM64.
 
 ## Quick install
@@ -33,68 +35,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -A
 
 The Windows execution policy applies only to the child process. Both installers select the latest stable release by default, verify the archive’s SHA-256, and register the provider in `CODEX_HOME` (default `~/.codex`). To register it without selecting it, omit `--activate` or `-Activate`. Activation respects an explicitly disabled feature and any existing provider choice. The printed paths identify the executable, global Codex configuration, and provider settings.
 
-### Update or roll back
+## First run
 
-Rerun either quick-install command to update. Your `config.json` is preserved. If Windows reports that the executable is in use, close Codex and stop any remaining `codex-statusline.exe` process, then retry. To select an existing release tag, replace `v0.1.0` in these examples:
-
-```sh
-sh ./install-release.sh --version v0.1.0
-```
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Version v0.1.0
-```
-
-### Uninstall
-
-Run the matching command using the same `CODEX_HOME` you installed into. The installer removes its own MCP registration and executable. It switches to the built-in footer only if Codex Statusline is selected. It preserves provider settings by default.
-
-```sh
-sh ./install-release.sh --uninstall
-# Delete provider settings as well
-sh ./install-release.sh --uninstall --purge
-```
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall
-# Delete provider settings as well
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall -Purge
-```
-
-If you installed an older binary without an uninstall command, install the current version first. If you removed the executable by hand, run a separate copy of the current executable with `--uninstall` to remove its registration.
-
-<details>
-<summary>Install from source</summary>
-
-Use Git and stable Rust with Cargo (1.89 or later).
-
-```sh
-git clone https://github.com/Fzz748/codex-statusline.git
-cd codex-statusline
-cargo run --release --locked -- --install --activate
-```
-
-The command works in PowerShell too. The repository also includes [a Shell build helper](scripts/install.sh) and [a PowerShell build helper](scripts/install.ps1).
-
-</details>
-
-## Layouts and live metrics
-
-![Codex TUI demo cycling through Agent states, live and average TPS, and context remaining](screenshots/codex-statusline-motion.gif)
-
-*The GIF and gallery use a real Codex TUI and Rust renderer with replayed sample metrics. The values illustrate the display during a run and do not measure model inference.*
-
-| Twilight and Classic | Powerline variants | Other layouts |
-| --- | --- | --- |
-| [Twilight slant](screenshots/codex-statusline-twilight-slant.png) | [Rounded](screenshots/codex-statusline-twilight-rounded.png) | [Strip](screenshots/codex-statusline-strip.png) |
-| [Classic slant](screenshots/codex-statusline-classic-slant.png) | [Angled](screenshots/codex-statusline-twilight-angled.png) | [Row](screenshots/codex-statusline-row.png) |
-| | [Flat](screenshots/codex-statusline-twilight-flat.png) | [Column](screenshots/codex-statusline-column.png) · [Plain](screenshots/codex-statusline-plain.png) |
-
-Codex’s single-line footer can clip multi-line layouts such as `column`. See the [recording instructions](screenshots/README.md) to reproduce the gallery and record a real inference session.
-
-## Enable and verify
-
-1. Restart Codex and open a chat. The footer shows `tok/s` once Codex reports an increase in output tokens against a known count.
+1. Restart Codex in a repository and ask it to summarize the current diff without editing files. Your usual footer fields should still be there. After Codex reports output tokens, look for `tok/s`; when the reply ends, `tok/s last` retains the most recent estimate.
 2. If it does not appear, open `/experimental`, enable **Custom status line**, and restart Codex.
 3. Open `/statusline` → **Choose a status line provider** → **Codex Statusline**.
 
@@ -140,13 +83,37 @@ To keep the four-field footer shown in the screenshot, set `"fields": ["model", 
 | `fields` | Optional override for the complete list and its display order. [Available fields](#available-fields) · [Full example](config.full.example.json) |
 | `layout` | `powerline` (default), `strip`, `row`, `column`, or `plain`. |
 | `theme` | Powerline palette: `twilight` (default warm purple gradient) or `classic` (256-color palette). |
-| `powerline_style` | `slant` (default), `rounded`, `angled` (arrows), or `flat` (no separator glyphs). |
+| `powerline_style` | `slant` (default), `angled` (arrows), or `flat` (no separator glyphs). Older `rounded` settings fall back to `slant`. |
 | `powerline_glyphs` | Toggle special separator glyphs. Use a Powerline-compatible or Nerd Font in **your terminal** if they appear as boxes. |
 | `use_colors`, `colors` | Toggle colors or override colors per field. Use a named theme/basic color, a `#RRGGBB` value, or `null` to use the layout’s base color. |
 | `show_missing` | Show a dash for unavailable values where a placeholder applies. |
 | `gap`, `wrap` | Adjust spacing (0–8) and wrapping in row or strip layouts. Powerline ignores `gap`. |
 
-Powerline glyphs are enabled by default. If your terminal font does not support them, set `"powerline_glyphs": false` to keep the color segments without separators. Set `"use_colors": false` for a plain, dot-separated footer. For a rounded look, set `"powerline_style": "rounded"`. If you register the provider yourself, you can pass `--config <path>` to select an existing configuration file.
+Powerline glyphs are enabled by default. If your terminal font does not support them, set `"powerline_glyphs": false` to keep the color segments without separators. Set `"use_colors": false` for a plain, dot-separated footer. If you register the provider yourself, you can pass `--config <path>` to select an existing configuration file.
+
+## Layouts and live metrics
+
+![Four Codex Statusline styles compared: slant, angled, flat, and row](screenshots/codex-statusline-style-comparison.png)
+
+*The first three rows use `layout: "powerline"` with `powerline_style` set to `slant`, `angled`, or `flat`. The fourth uses `layout: "row"`. The numbers are illustrative.*
+
+To keep your terminal background and color only the text, use a row layout. This example still inherits your native field selection.
+
+```json
+{ "layout": "row", "use_colors": true }
+```
+
+![Codex TUI demo cycling through Agent states, live and average TPS, and context remaining](screenshots/codex-statusline-motion.gif)
+
+*The GIF and gallery use a real Codex TUI and Rust renderer with replayed sample metrics. The values illustrate the display during a run and do not measure model inference.*
+
+| Twilight and Classic | Powerline variants | Other layouts |
+| --- | --- | --- |
+| [Twilight slant](screenshots/codex-statusline-twilight-slant.png) | [Angled](screenshots/codex-statusline-twilight-angled.png) | [Strip](screenshots/codex-statusline-strip.png) |
+| [Classic slant](screenshots/codex-statusline-classic-slant.png) | [Flat](screenshots/codex-statusline-twilight-flat.png) | [Row](screenshots/codex-statusline-row.png) |
+| | | [Column](screenshots/codex-statusline-column.png) · [Plain](screenshots/codex-statusline-plain.png) |
+
+Codex’s single-line footer can clip multi-line layouts such as `column`. See the [recording instructions](screenshots/README.md) to reproduce the gallery and record a real inference session.
 
 ## Available fields
 
@@ -193,6 +160,53 @@ Codex reports cumulative output tokens in its status-line snapshot. It may repor
 - **No provider in the menu:** Run `codex features list` and look for `tui_extensions_statusline`. Verify the MCP registration with `codex mcp list` on the app-server host, then restart Codex and open a new chat.
 - **Footer stopped updating:** Press **F2** to inspect the error and reselect **Codex Statusline** to restart polling.
 
+## Update, roll back, or uninstall
+
+### Update or roll back
+
+Rerun either quick-install command to update. Your `config.json` is preserved. If Windows reports that the executable is in use, close Codex and stop any remaining `codex-statusline.exe` process, then retry. To select an existing release tag, replace `v0.1.0` in these examples:
+
+```sh
+sh ./install-release.sh --version v0.1.0
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Version v0.1.0
+```
+
+### Uninstall
+
+Run the matching command using the same `CODEX_HOME` you installed into. The installer removes its own MCP registration and executable. It switches to the built-in footer only if Codex Statusline is selected. It preserves provider settings by default.
+
+```sh
+sh ./install-release.sh --uninstall
+# Delete provider settings as well
+sh ./install-release.sh --uninstall --purge
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall
+# Delete provider settings as well
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -Uninstall -Purge
+```
+
+If you installed an older binary without an uninstall command, install the current version first. If you removed the executable by hand, run a separate copy of the current executable with `--uninstall` to remove its registration.
+
+<details>
+<summary>Install from source</summary>
+
+Use Git and stable Rust with Cargo (1.89 or later).
+
+```sh
+git clone https://github.com/Fzz748/codex-statusline.git
+cd codex-statusline
+cargo run --release --locked -- --install --activate
+```
+
+The command works in PowerShell too. The repository also includes [a Shell build helper](scripts/install.sh) and [a PowerShell build helper](scripts/install.ps1).
+
+</details>
+
 ## Release targets
 
 A `v*` tag matching `Cargo.toml` runs the six-target [Release workflow](.github/workflows/release.yml). A manual workflow run builds and uploads CI artifacts for review. A tag push publishes a GitHub Release after all checks pass.
@@ -217,8 +231,15 @@ sh tests/install-release.sh
 
 On Windows, run `pwsh -NoProfile -File tests/install-release.ps1` after the release build.
 
-[MIT license](LICENSE). The Powerline layout is inspired by [ccstatusline](https://github.com/sirmalloc/ccstatusline).
+## Related work
+
+- [Codex Custom status line](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md): the official interface this provider uses.
+- [ccstatusline](https://github.com/sirmalloc/ccstatusline): inspiration for the Powerline layout.
 
 ## 社区
 
 本开源项目已链接并认可 [LINUX DO 社区](https://linux.do/)。
+
+## License
+
+[MIT](LICENSE).
