@@ -1,10 +1,12 @@
+mod native;
+
 use crate::git;
 use crate::quota;
 use crate::snapshot::{Period, Snapshot};
 use crate::speed::Rates;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,6 +33,7 @@ enum Field {
     #[serde(alias = "total_output_tokens")]
     OutputTokens,
     TotalInputTokens,
+    CacheHitRate,
     UsedTokens,
     ContextWindowSize,
     ContextRemaining,
@@ -168,7 +171,10 @@ impl Section {
 #[derive(Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(deserialize_with = "plugin_fields")]
     fields: Option<Vec<Field>>,
+    #[serde(skip)]
+    unique_native_fields: Option<Vec<Field>>,
     colors: HashMap<Field, Option<String>>,
     use_colors: bool,
     layout: Layout,
@@ -186,29 +192,19 @@ pub struct Config {
 // including separator rows and the multi-colored context bar.
 const DETAILED_SEGMENT_LIMIT: usize = 24;
 
-const POWERLINE_FIELDS: &[Field] = &[
-    Field::Model,
-    Field::GitBranch,
-    Field::ContextRemaining,
+// Codex 0.171.0's built-in fields, followed by the provider's output speed.
+const DEFAULT_FIELDS: &[Field] = &[
+    Field::ModelWithReasoning,
+    Field::CurrentDir,
+    Field::ThreadName,
     Field::Tps,
-];
-const DETAILED_FIELDS: &[Field] = &[
-    Field::Model,
-    Field::Provider,
-    Field::Reasoning,
-    Field::Tps,
-    Field::AverageTps,
-    Field::OutputTokens,
-    Field::ContextRemaining,
-    Field::FiveHourLimit,
-    Field::WeeklyLimit,
-    Field::AgentState,
 ];
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             fields: None,
+            unique_native_fields: None,
             colors: HashMap::new(),
             use_colors: true,
             layout: Layout::default(),
@@ -223,37 +219,55 @@ impl Default for Config {
     }
 }
 
+fn unique_fields(fields: &[Field]) -> Vec<Field> {
+    let mut seen = HashSet::new();
+    fields
+        .iter()
+        .copied()
+        .filter(|&field| field != Field::Unknown && seen.insert(field))
+        .collect()
+}
+
+// Explicit plugin JSON has always displayed each recognized field once.
+fn plugin_fields<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Vec<Field>>, D::Error> {
+    Ok(Option::<Vec<Field>>::deserialize(input)?.map(|fields| unique_fields(&fields)))
+}
+
 impl Config {
     pub fn render(&self, snapshot: Snapshot<'_>, rates: Rates) -> Value {
         self.render_at(snapshot, rates, quota::now_unix())
     }
 
     fn render_at(&self, snapshot: Snapshot<'_>, rates: Rates, now: u64) -> Value {
-        let powerline = matches!(self.layout, Layout::Powerline);
-        let strip = matches!(self.layout, Layout::Strip);
-        let defaults = if powerline {
-            POWERLINE_FIELDS
-        } else {
-            DETAILED_FIELDS
-        };
-        let mut fields = Vec::new();
-        for &field in self.fields.as_deref().unwrap_or(defaults) {
-            if field != Field::Unknown && !fields.contains(&field) {
-                fields.push(field);
+        let fields = self.fields.as_deref().unwrap_or(DEFAULT_FIELDS);
+        let tree = self.render_fields(fields, &snapshot, &rates, now);
+        if let Some(unique) = &self.unique_native_fields {
+            let (nodes, text_bytes) = ui_size(&tree);
+            if nodes > 256 || text_bytes > 16 * 1024 {
+                return self.render_fields(unique, &snapshot, &rates, now);
             }
         }
+        tree
+    }
+
+    fn render_fields(
+        &self,
+        fields: &[Field],
+        snapshot: &Snapshot<'_>,
+        rates: &Rates,
+        now: u64,
+    ) -> Value {
+        let powerline = matches!(self.layout, Layout::Powerline);
+        let strip = matches!(self.layout, Layout::Strip);
         if powerline {
-            return self.render_powerline(fields, &snapshot, &rates, now);
+            return self.render_powerline(fields, snapshot, rates, now);
         }
         let rendered: Vec<_> = fields
-            .into_iter()
-            .filter_map(|field| {
-                let value = self
-                    .field_value(field, &snapshot, &rates, now)
-                    .or_else(|| {
-                        (self.show_missing && field.show_placeholder(&snapshot))
-                            .then(|| "—".to_owned())
-                    })?;
+            .iter()
+            .filter_map(|&field| {
+                let value = self.field_value(field, snapshot, rates, now).or_else(|| {
+                    (self.show_missing && field.show_placeholder(snapshot)).then(|| "—".to_owned())
+                })?;
                 let label = field.label(strip);
                 let text = if label.is_empty() {
                     value
@@ -333,14 +347,14 @@ impl Config {
 
     fn render_powerline(
         &self,
-        fields: Vec<Field>,
+        fields: &[Field],
         snapshot: &Snapshot<'_>,
         rates: &Rates,
         now: u64,
     ) -> Value {
         let visible: Vec<_> = fields
-            .into_iter()
-            .filter_map(|field| {
+            .iter()
+            .filter_map(|&field| {
                 let value = match field {
                     Field::ContextRemaining => {
                         snapshot.context_remaining().map(PowerlineValue::Context)
@@ -385,9 +399,12 @@ impl Config {
         for (index, ((field, value), palette)) in visible.into_iter().zip(&palettes).enumerate() {
             let pad_left = self.use_colors && (index > 0 || left_glyph.is_none());
             let pad_right = self.use_colors && left_glyph.is_none();
-            // Keep the four default fields richly styled. For a crowded layout, fold
-            // optional labels and their padding into a single text leaf per segment.
-            let compact = dense && !POWERLINE_FIELDS.contains(&field);
+            // Preserve icons, the context bar and speed styling in crowded layouts.
+            let compact = dense
+                && !matches!(
+                    field,
+                    Field::Model | Field::GitBranch | Field::ContextRemaining | Field::Tps
+                );
             let padding = compact.then_some((
                 if pad_left { "\u{a0}" } else { "" },
                 if pad_right { "\u{a0}" } else { "" },
@@ -581,6 +598,7 @@ impl Field {
             Self::AverageTps => "Avg TPS",
             Self::OutputTokens => "Out",
             Self::TotalInputTokens => "In",
+            Self::CacheHitRate => "Cache",
             Self::UsedTokens => "Used",
             Self::ContextWindowSize => "Window",
             Self::ContextRemaining => "Ctx",
@@ -602,6 +620,7 @@ impl Field {
             | Self::AverageTps
             | Self::OutputTokens
             | Self::TotalInputTokens
+            | Self::CacheHitRate
             | Self::UsedTokens => Section::Throughput,
             Self::ContextRemaining
             | Self::ContextUsed
@@ -642,6 +661,7 @@ impl Field {
             Self::AverageTps
                 | Self::OutputTokens
                 | Self::TotalInputTokens
+                | Self::CacheHitRate
                 | Self::UsedTokens
                 | Self::ContextWindowSize
                 | Self::ContextUsed
@@ -692,6 +712,7 @@ impl Field {
             | Self::AverageTps
             | Self::OutputTokens
             | Self::TotalInputTokens
+            | Self::CacheHitRate
             | Self::UsedTokens
             | Self::ContextRemaining
             | Self::ContextUsed
@@ -733,6 +754,7 @@ impl Field {
             Self::AverageTps => rates.average.map(|value| format!("{value:.1}")),
             Self::OutputTokens => snapshot.output_tokens().map(format_tokens),
             Self::TotalInputTokens => snapshot.input_tokens().map(format_tokens),
+            Self::CacheHitRate => snapshot.cache_hit_rate().map(percentage),
             Self::UsedTokens => snapshot
                 .used_tokens()
                 .filter(|&value| value != 0)
@@ -876,6 +898,20 @@ fn inline_text(children: Vec<Value>) -> Value {
     json!({"type":"text","children":children})
 }
 
+fn ui_size(tree: &Value) -> (usize, usize) {
+    if let Some(children) = tree["children"].as_array() {
+        children
+            .iter()
+            .map(ui_size)
+            .fold((1, 0), |(n, t), (cn, ct)| (n + cn, t + ct))
+    } else {
+        (
+            usize::from(!tree.is_null()),
+            tree.as_str().map_or(0, str::len),
+        )
+    }
+}
+
 fn percentage(value: f64) -> String {
     if value.fract() == 0.0 {
         format!("{value:.0}%")
@@ -996,6 +1032,23 @@ mod tests {
     }
 
     #[test]
+    fn cache_hit_rate_is_an_optional_styled_percentage() {
+        let data = json!({"thread":{"usage":{"total":{
+            "total_input_tokens":3,"cache_read_input_tokens":2
+        }}}});
+        let default = Config::default().render(Snapshot::new(&data), Rates::default());
+        assert!(!default.to_string().contains("Cache"));
+        let config: Config = serde_json::from_value(json!({
+            "fields":["cache_hit_rate"],"colors":{"cache_hit_rate":"cyan"}
+        }))
+        .unwrap();
+        let tree = config.render(Snapshot::new(&data), Rates::default());
+        let spans = &tree["children"][1]["children"][0]["children"];
+        assert_eq!(spans[0]["children"][0], "Cache ");
+        assert_eq!(spans[1], text("66.7%", Some("cyan"), Some("bold")));
+    }
+
+    #[test]
     fn powerline_keeps_long_fields_and_large_selections_within_ui_limits() {
         let repo = git::RepoFixture::new();
         git::run_test_git(&repo.0, &["init", "-b", "main"]);
@@ -1003,7 +1056,7 @@ mod tests {
         let cwd = repo.0.to_string_lossy();
         let mut settings: Value =
             serde_json::from_str(include_str!("../config.full.example.json")).unwrap();
-        assert_eq!(settings["fields"].as_array().unwrap().len(), 37);
+        assert_eq!(settings["fields"].as_array().unwrap().len(), 38);
         settings["layout"] = json!("powerline");
         let mut config: Config = serde_json::from_value(settings).unwrap();
         let data = json!({
@@ -1045,14 +1098,6 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        fn count_nodes(tree: &Value) -> usize {
-            if tree.is_null() {
-                return 0;
-            }
-            1 + tree["children"]
-                .as_array()
-                .map_or(0, |children| children.iter().map(count_nodes).sum())
-        }
         fn has_text(tree: &Value, needle: &str) -> bool {
             tree.as_str().is_some_and(|text| text.contains(needle))
                 || tree["children"]
@@ -1060,14 +1105,14 @@ mod tests {
                     .is_some_and(|children| children.iter().any(|child| has_text(child, needle)))
         }
         for (style, expected_children) in [
-            (PowerlineStyle::Slant, 75),
-            (PowerlineStyle::Rounded, 75),
-            (PowerlineStyle::Angled, 74),
-            (PowerlineStyle::Flat, 37),
+            (PowerlineStyle::Slant, 77),
+            (PowerlineStyle::Rounded, 77),
+            (PowerlineStyle::Angled, 76),
+            (PowerlineStyle::Flat, 38),
         ] {
             config.powerline_style = style;
             let tree = config.render(Snapshot::new(&data), Rates { ..rates });
-            let count = count_nodes(&tree);
+            let (count, _) = ui_size(&tree);
             assert!(count < 256, "footer used {count} UiTree nodes");
             // Even counting JSON framing and styling metadata, the wire value
             // remains well below the 64 KiB serialized UiTree limit.
@@ -1081,6 +1126,27 @@ mod tests {
             }
             let shortened = cwd.chars().take(32).collect::<String>() + "…";
             assert!(has_text(&tree, &shortened));
+        }
+    }
+
+    #[test]
+    fn oversized_native_repetitions_fit_node_and_text_limits_and_keep_tps() {
+        let data = json!({"thread":{"name":"名".repeat(96)}});
+        for layout in [Layout::Powerline, Layout::Plain] {
+            let unique = vec![Field::ThreadName, Field::Tps];
+            let mut fields = vec![Field::ThreadName; 100];
+            fields.push(Field::Tps);
+            let mut config = Config {
+                layout,
+                fields: Some(fields),
+                unique_native_fields: Some(unique.clone()),
+                ..Config::default()
+            };
+            let tree = config.render(Snapshot::new(&data), Rates::default());
+            config.fields = Some(unique);
+            assert_eq!(tree, config.render(Snapshot::new(&data), Rates::default()));
+            let (nodes, bytes) = ui_size(&tree);
+            assert!(nodes <= 256 && bytes <= 16 * 1024);
         }
     }
 
@@ -1140,10 +1206,11 @@ mod tests {
     fn capped_powerline_bridges_visible_segments_with_tight_padding() {
         let data = json!({"thread":{"model":{"display_name":"Example"},
             "usage":{"context":{"used_percentage":75}}}});
-        for (settings, left, right) in [
+        for (mut settings, left, right) in [
             (json!({}), "\u{e0ba}", "\u{e0bc}"),
             (json!({"powerline_style":"rounded"}), "\u{e0b6}", "\u{e0b4}"),
         ] {
+            settings["fields"] = json!(["model", "context_remaining", "tps"]);
             let config: Config = serde_json::from_value(settings).unwrap();
             let tree = config.render(
                 Snapshot::new(&data),
@@ -1311,6 +1378,7 @@ mod tests {
     #[test]
     fn colorless_powerline_uses_spaced_dots_and_has_no_color_or_powerline_glyphs() {
         let config: Config = serde_json::from_value(json!({
+            "fields":["model", "context_remaining", "tps"],
             "use_colors":false, "colors":{"model":"red","context_remaining":"green"}
         }))
         .unwrap();

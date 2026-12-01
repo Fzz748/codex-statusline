@@ -2,14 +2,14 @@
 
 [English](README.md)
 
-为 Codex CLI 添加可定制的 Powerline 底栏。默认 Twilight 斜切布局显示模型、Git 分支、上下文余量和实时输出速度。
+为 Codex CLI 添加 Powerline 底栏。默认沿用你在原生底栏里选定的受支持字段和顺序，末尾加上输出速度（TPS），以 Twilight 斜切样式显示。
 
-![Codex CLI 空闲时的默认 Twilight 斜切底栏](screenshots/codex-statusline-live-idle.png)
+![Codex CLI 空闲时使用自选四项的 Twilight 斜切底栏](screenshots/codex-statusline-live-idle.png)
 
-*Codex CLI 0.172.0-alpha.2 通过 Rust Provider 渲染真实的空闲快照。首条回复前，上下文余量与输出速度尚无数据。*
+*截图来自 Codex CLI 0.172.0-alpha.2 的真实空闲快照。录制时手动选择了模型、Git 分支、上下文余量和 TPS 四项。*
 
 - **原生 Codex MCP 集成。** 通过 stdio 使用官方 Custom status line 接口，无需修改 Codex CLI。[官方接口](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
-- **实时和平均 TPS。** 分别显示近期输出速度和按工作时长计算的平均吞吐量。可选 37 个字段，涵盖原生底栏指标和额度重置时间。
+- **实时和平均 TPS。** 分别显示近期输出速度和按工作时长计算的平均吞吐量。可选 38 个字段，涵盖原生底栏指标、缓存命中率和额度重置时间。
 - **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、四种分隔样式，以及四种其他布局。
 - **本地运行、跨平台。** Provider 无网络请求、遥测、凭据访问或会话日志读取。Windows、macOS、Linux 的 x86_64 和 ARM64 均有预编译支持。
 
@@ -102,7 +102,18 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 ## 配置显示
 
-把 [`config.example.json`](config.example.json) 复制到**已安装的可执行文件旁边**，命名为 `config.json`。只改克隆仓库里的示例文件不会生效。
+如果没有插件的 `config.json`，或其中省略了 `fields`，插件会在启动时从 app-server 主机的 Codex 主目录读取一次 `config.toml` 中的 `[tui].status_line`。它按原顺序显示受支持的字段，在末尾加上一次 `tps`。重复字段会按原顺序显示，超出 Codex 渲染上限时会合并重复项。修改原生字段后，重启 Codex 即可生效。要调整样式并继续跟随原生字段，可以把[基础配置示例](config.example.json)复制到**已安装的可执行文件旁边**，命名为 `config.json`。
+
+插件优先使用 `CODEX_HOME` 指定的主目录。如果 stdio MCP 进程没有收到这个环境变量，安装器放在 `<Codex 主目录>/codex-statusline/` 下的可执行文件会通过安装位置找到主目录。从其他位置手动运行的独立程序回退到 `~/.codex`（Windows 为 `%USERPROFILE%\.codex`）。
+
+| 字段配置 | 底栏显示 |
+| --- | --- |
+| 省略原生 `status_line` | 模型及推理强度、当前目录、会话名（有名称时显示）是 Codex 0.171.0 的默认三项，末尾再加 TPS。 |
+| 原生 `status_line = ["git-branch", "context-remaining"]` | Git 分支、上下文余量、TPS。 |
+| 原生 `status_line = []` | 只显示 TPS。 |
+| 在插件 JSON 中显式设置 `fields` 数组 | 按数组显示。加入 `"tps"` 可显示 TPS，设为 `[]` 则底栏留空。 |
+
+插件会跳过 `pull-request-number`、`task-progress` 等暂不支持的原生字段，并在启动时将字段名提示输出到标准错误流。[Codex 0.171.0 配置定义](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/config.schema.json#L5837)
 
 | 平台 | 默认配置文件 |
 | --- | --- |
@@ -111,13 +122,13 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 如果设置了 `CODEX_HOME`，则使用 app-server 所在机器上的 `$CODEX_HOME/codex-statusline/config.json`。修改后重启 Codex，让状态栏程序重新读取配置。
 
-以下配置在默认底栏上加上 5 小时及每周额度的剩余百分比和倒计时。
+要保留截图中的四项，在插件 JSON 中设置 `"fields": ["model", "git_branch", "context_remaining", "tps"]` 即可。下面的示例另外显示了缓存命中率、5 小时及每周额度的剩余百分比和重置倒计时。
 
 ```json
 {
   "layout": "powerline",
   "fields": [
-    "model", "git_branch", "context_remaining", "tps",
+    "model", "git_branch", "context_remaining", "tps", "cache_hit_rate",
     "five_hour_limit", "five_hour_limit_reset_in",
     "weekly_limit", "weekly_limit_reset_in"
   ]
@@ -126,7 +137,7 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 | 配置项 | 作用 |
 | --- | --- |
-| `fields` | 控制显示字段及顺序，见[可用字段](#可用字段)和[完整配置示例](config.full.example.json)。`[]` 表示空底栏。 |
+| `fields` | 可选，显式指定完整字段列表及显示顺序。[可用字段](#可用字段) · [完整配置示例](config.full.example.json) |
 | `layout` | `powerline`（默认）、`strip`、`row`、`column` 或 `plain`。 |
 | `theme` | Powerline 配色：`twilight`（默认暖紫渐变）或 `classic`（经典 256 色）。 |
 | `powerline_style` | `slant`（默认斜切）、`rounded`（圆角）、`angled`（箭头）或 `flat`（平接）。 |
@@ -139,19 +150,20 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 ## 可用字段
 
-Twilight 斜切默认显示 `model`、`git_branch`、`context_remaining` 和 `tps`。按需把下列 snake_case 字段加入配置。完整示例使用可换行的横排。Powerline 会截短较长的路径、通知和会话标签，并在字段较多时压缩可选字段的排版，以满足 Codex 的 UiTree 节点限制。
+在插件配置中显式设置 `fields` 时，使用下列 snake_case 字段名。完整示例使用可换行的横排。Powerline 会截短较长的路径、通知和会话标签，并在字段较多时压缩可选字段的排版，以满足 Codex 的 UiTree 节点限制。
 
 | 分类 | 配置字段 |
 | --- | --- |
 | 模型和运行模式 | `model`、`model_with_reasoning`、`reasoning`、`provider`、`fast_mode`、`daybreak`、`raw_output` |
 | 工作区和 Git | `current_dir`、`project_name`、`hostname`、`git_branch`、`branch_changes`、`workspace_headline` |
 | 版本和权限 | `codex_version`、`profile`、`permissions`、`approval_mode` |
-| 用量和额度 | `context_remaining`、`context_used`、`context_window_size`、`used_tokens`、`total_input_tokens`、`output_tokens`、`tps`、`average_tps`、`five_hour_limit`、`weekly_limit` |
+| 用量和额度 | `context_remaining`、`context_used`、`context_window_size`、`used_tokens`、`total_input_tokens`、`output_tokens`、`cache_hit_rate`、`tps`、`average_tps`、`five_hour_limit`、`weekly_limit` |
 | 额度重置 | `five_hour_limit_reset_at`、`five_hour_limit_reset_in`、`weekly_limit_reset_at`、`weekly_limit_reset_in` |
 | 会话和计费 | `agent_state`、`thread_id`、`thread_name`、`thread_title`、`thread_credits`、`estimated_thread_cost` |
 
 - `model_with_reasoning` 组合模型和已知的推理等级及服务档位，`fast_mode` 显示当前服务档位。`daybreak_blue` 和 `daybreak_red` 显示 **Daybreak on**，`standard` 显示 **Daybreak off**。快照提供生效的 access program，未暴露侧对话状态。access program 缺失时，Daybreak 的值视为未知。
 - `used_tokens` 是累计输入扣除缓存读取量再加输出，扣减最低为零，结果为零时隐藏。`context_used` 衡量当前窗口的占用。快照报告的输入量、输出量、credits 或美元成本为零时照常显示。
+- `cache_hit_rate` 显示当前会话的累计输入 token 中从缓存读取的比例，用 `cache_read_input_tokens` 除以 `total_input_tokens` 后转成百分比。例如，累计输入 10,000 个 token，其中 8,000 个从缓存读取，就显示 `Cache 80%`。缓存写入量和输出量不计入命中数。输入总数大于零且缓存读取量为零时显示 0%。任一计数缺失或输入总数为零时，由 `show_missing` 决定显示横线或隐藏字段。
 - `thread_title` 优先显示会话名，无名字时回退到会话 ID。`run_state` 和 `total_output_tokens` 分别是 `agent_state` 和 `output_tokens` 的别名。
 - `git_branch`、`project_name`、`branch_changes`、`raw_output`、`thread_name`、`workspace_headline` 和 `profile` 在缺失时隐藏。其他缺失值可按 `show_missing` 显示横线。credits 和美元成本各自判断是否可用。
 - `current_dir` 显示快照报告的路径。`project_name` 取可访问的本地 Git checkout 根目录名，linked worktree 使用自己的根目录名。`hostname` 取 **app-server 所在主机**的 OS 主机名，远程连接时可能和 TUI 客户端原生底栏显示的主机名不同。
