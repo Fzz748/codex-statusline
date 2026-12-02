@@ -101,6 +101,8 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 ## 配置显示
 
+插件在后台加载显示配置，期间可以响应 Codex 的发现请求。磁盘较慢时，第一次读取的底栏可能为空，配置就绪后会在后续刷新时显示。
+
 如果没有插件的 `config.json`，或其中省略了 `fields`，插件会在启动时从 app-server 主机的 Codex 主目录读取一次 `config.toml` 中的 `[tui].status_line`。它按原顺序显示受支持的字段，在末尾加上一次 `tps`。重复字段会按原顺序显示，超出 Codex 渲染上限时会合并重复项。修改原生字段后，重启 Codex 即可生效。要调整样式并继续跟随原生字段，可以把[基础配置示例](config.example.json)复制到**已安装的可执行文件旁边**，命名为 `config.json`。
 
 插件优先使用 `CODEX_HOME` 指定的主目录。如果 stdio MCP 进程没有收到这个环境变量，安装器放在 `<Codex 主目录>/codex-statusline/` 下的可执行文件会通过安装位置找到主目录。从其他位置手动运行的独立程序回退到 `~/.codex`（Windows 为 `%USERPROFILE%\.codex`）。
@@ -171,7 +173,8 @@ Powerline 默认开启 `powerline_glyphs`。如果终端字体不支持这些字
 - `cache_hit_rate` 显示当前会话的累计输入 token 中从缓存读取的比例，用 `cache_read_input_tokens` 除以 `total_input_tokens` 后转成百分比。例如，累计输入 10,000 个 token，其中 8,000 个从缓存读取，就显示 `Cache 80%`。缓存写入量和输出量不计入命中数。输入总数大于零且缓存读取量为零时显示 0%。任一计数缺失或输入总数为零时，由 `show_missing` 决定显示横线或隐藏字段。
 - `thread_title` 优先显示会话名，无名字时回退到会话 ID。`run_state` 和 `total_output_tokens` 分别是 `agent_state` 和 `output_tokens` 的别名。
 - `git_branch`、`project_name`、`branch_changes`、`raw_output`、`thread_name`、`workspace_headline` 和 `profile` 在缺失时隐藏。其他缺失值可按 `show_missing` 显示横线。credits 和美元成本各自判断是否可用。
-- `current_dir` 显示快照报告的路径。`project_name` 取可访问的本地 Git checkout 根目录名，linked worktree 使用自己的根目录名。`hostname` 取 **app-server 所在主机**的 OS 主机名，远程连接时可能和 TUI 客户端原生底栏显示的主机名不同。
+- `git_branch` 和 `project_name` 在 app-server 主机上后台查询，结果就绪后随底栏后续刷新显示。`project_name` 取本地 Git checkout 的根目录名，linked worktree 使用自己的根目录名。
+- `current_dir` 显示快照报告的路径。`hostname` 取 **app-server 所在主机**的 OS 主机名，远程连接时可能和 TUI 客户端原生底栏显示的主机名不同。
 - `branch_changes` 仅在选中后后台刷新，用本地远程跟踪分支的符号 HEAD（或本地 `main`、`master`）确定默认分支，统计其 merge-base 到 `HEAD` 的已提交行数。结果按工作目录和提交对缓存。工作树、暂存区和未跟踪文件的改动不计入。查询仅使用已有的本地 Git 数据，没有可靠的本地基线时隐藏该字段。
 
 ### 额度重置字段
@@ -196,7 +199,7 @@ Codex 的底栏快照提供累计输出 token，有时整批计数会在模型�
 ## 排查
 
 - **菜单没有 Codex Statusline：** 用 `codex features list` 检查是否有 `tui_extensions_statusline`。在 app-server 所在机器用 `codex mcp list` 确认是否注册，再重启 Codex、打开新对话。
-- **底栏停止刷新：** 按 **F2** 查看错误，再重新选择 **Codex Statusline** 恢复轮询。
+- 看到 **Status line timed out · /statusline** 时，打开 `/statusline` → **Choose a status line provider**，重新选择 **Codex Statusline** 即可重启轮询。Codex CLI 0.171.0 在查找 Provider 超过 5 秒或单次读取底栏资源超过 1 秒时都会显示这条提示。[查找超时定义](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/statusline_provider.rs#L28) · [底栏读取逻辑](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/statusline_reader.rs)
 
 ## 发布目标
 

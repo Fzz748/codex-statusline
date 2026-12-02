@@ -184,6 +184,8 @@ pub struct Config {
     powerline_style: PowerlineStyle,
     powerline_glyphs: bool,
     #[serde(skip)]
+    checkout: OnceLock<Option<git::CheckoutCache>>,
+    #[serde(skip)]
     branch_changes: OnceLock<Option<git::BranchChanges>>,
 }
 
@@ -213,6 +215,7 @@ impl Default for Config {
             theme: Theme::default(),
             powerline_style: PowerlineStyle::default(),
             powerline_glyphs: true,
+            checkout: OnceLock::new(),
             branch_changes: OnceLock::new(),
         }
     }
@@ -264,7 +267,7 @@ impl Config {
         let rendered: Vec<_> = fields
             .iter()
             .filter_map(|&field| {
-                let value = self.field_value(field, snapshot, rates, now).or_else(|| {
+                let value = field.value(self, snapshot, rates, now).or_else(|| {
                     (self.show_missing && field.show_placeholder(snapshot)).then(|| "—".to_owned())
                 })?;
                 let label = field.label(strip);
@@ -325,23 +328,12 @@ impl Config {
         }
     }
 
-    fn field_value(
-        &self,
-        field: Field,
-        snapshot: &Snapshot<'_>,
-        rates: &Rates,
-        now: u64,
-    ) -> Option<String> {
-        if field == Field::BranchChanges {
-            let cwd = snapshot.cwd()?;
-            return self
-                .branch_changes
-                .get_or_init(git::BranchChanges::start)
-                .as_ref()?
-                .get(cwd)
-                .map(|changes| changes.to_string());
-        }
-        field.value(snapshot, rates, now)
+    fn checkout(&self, snapshot: &Snapshot<'_>) -> Option<git::Checkout> {
+        let cwd = snapshot.cwd()?;
+        self.checkout
+            .get_or_init(git::CheckoutCache::start)
+            .as_ref()?
+            .get(cwd)
     }
 
     fn render_powerline(
@@ -362,8 +354,8 @@ impl Config {
                         .recent
                         .map(PowerlineValue::Tps)
                         .or_else(|| rates.last.map(PowerlineValue::LastTps)),
-                    _ => self
-                        .field_value(field, snapshot, rates, now)
+                    _ => field
+                        .value(self, snapshot, rates, now)
                         .map(PowerlineValue::Text),
                 };
                 let value = value.or_else(|| {
@@ -729,12 +721,18 @@ impl Field {
         }
     }
 
-    fn value(self, snapshot: &Snapshot<'_>, rates: &Rates, now: u64) -> Option<String> {
+    fn value(
+        self,
+        config: &Config,
+        snapshot: &Snapshot<'_>,
+        rates: &Rates,
+        now: u64,
+    ) -> Option<String> {
         let value = match self {
             Self::Model => Some(snapshot.model().to_owned()),
             Self::ModelWithReasoning => snapshot.model_with_reasoning(),
-            Self::GitBranch => snapshot.cwd().and_then(git::branch),
-            Self::ProjectName => snapshot.cwd().and_then(git::project_name),
+            Self::GitBranch => config.checkout(snapshot)?.branch,
+            Self::ProjectName => config.checkout(snapshot)?.project_name,
             Self::CurrentDir => snapshot.current_dir().map(str::to_owned),
             Self::Hostname => git::hostname().map(str::to_owned),
             Self::Provider => snapshot.provider().map(str::to_owned),
@@ -785,7 +783,16 @@ impl Field {
             Self::ThreadCredits => snapshot.thread_credits().map(format_credits),
             Self::EstimatedThreadCost => snapshot.thread_cost().map(format_cost),
             Self::AgentState => snapshot.agent().map(str::to_owned),
-            Self::BranchChanges | Self::Unknown => None,
+            Self::BranchChanges => {
+                let cwd = snapshot.cwd()?;
+                config
+                    .branch_changes
+                    .get_or_init(git::BranchChanges::start)
+                    .as_ref()?
+                    .get(cwd)
+                    .map(|changes| changes.to_string())
+            }
+            Self::Unknown => None,
         }?;
         let value = display_text(&value);
         (!value.is_empty()).then_some(value)
@@ -1082,20 +1089,17 @@ mod tests {
             ..Rates::default()
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while config
-            .field_value(
-                Field::BranchChanges,
-                &Snapshot::new(&data),
-                &rates,
-                1709220000,
-            )
-            .is_none()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "branch metadata stayed unavailable"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        for field in [Field::BranchChanges, Field::GitBranch, Field::ProjectName] {
+            while field
+                .value(&config, &Snapshot::new(&data), &rates, 1709220000)
+                .is_none()
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "branch metadata stayed unavailable"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
         fn has_text(tree: &Value, needle: &str) -> bool {
             tree.as_str().is_some_and(|text| text.contains(needle))

@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const URI: &str = "ui://codex-statusline/footer";
 const SNAPSHOT: &str = "com.openai/codex-statusline-state";
@@ -204,22 +205,14 @@ fn assert_supported_ui(node: &Value) {
 
 #[test]
 fn official_discovery_methods_and_footer_envelope() {
-    let workspace =
-        std::env::temp_dir().join(format!("codex-statusline-mcp-{}", std::process::id()));
-    fs::create_dir(&workspace).unwrap();
-    fs::create_dir(workspace.join(".git")).unwrap();
-    fs::write(
-        workspace.join(".git/HEAD"),
-        "ref: refs/heads/release/twilight\n",
-    )
-    .unwrap();
-    let config = workspace.join("config.json");
+    let home = McpHome::new();
+    let config = home.binary.with_file_name("config.json");
     fs::write(
         &config,
         r#"{"fields":["model","git_branch","context_remaining","tps"]}"#,
     )
     .unwrap();
-    let replies = exchange_with_config([
+    let (replies, warnings) = exchange_in_home([
         request(json!("init"), "initialize", json!({"protocolVersion":"2025-06-18"})),
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         request(json!(1), "ping", json!({})),
@@ -239,11 +232,10 @@ fn official_discovery_methods_and_footer_envelope() {
                 "secondary_limit":{"window_minutes":10080,"used_percent":30.5}
             }]}
         })),
-        read(7, json!({"thread":{"id":"b","model":{"display_name":"Different","provider":"other"},
-            "workspace":{"cwd":&workspace}}})),
+        read(7, json!({"thread":{"id":"b","model":{"display_name":"Different","provider":"other"}}})),
         read(8, json!({"thread":{"id":"a","model":{"display_name":"GPT Test"}}})),
-    ].into_iter().map(|message| message.to_string()), Some(&config));
-    fs::remove_dir_all(workspace).unwrap();
+    ].into_iter().map(|message| message.to_string()), Some(&config), &home);
+    assert!(warnings.is_empty(), "{warnings}");
     assert_eq!(replies.len(), 9);
     assert_eq!(replies[0]["id"], "init");
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
@@ -308,17 +300,65 @@ fn official_discovery_methods_and_footer_envelope() {
     );
     assert_eq!(
         powerline_labels(&footer(&replies[7])),
-        [
-            "✦ Different",
-            "\u{e0a0} release/twilight",
-            "ctx —",
-            "—\u{a0}tok/s"
-        ]
+        ["✦ Different", "ctx —", "—\u{a0}tok/s"]
     );
     assert_eq!(
         powerline_labels(&footer(&replies[8])),
         ["✦ GPT Test", "ctx —", "—\u{a0}tok/s"]
     );
+}
+
+#[test]
+fn polls_fill_in_repository_fields_in_the_inherited_order() {
+    let home = McpHome::new();
+    fs::write(
+        home.root.join("config.toml"),
+        "[tui]\nstatus_line = ['model', 'project-name', 'git-branch']\n",
+    )
+    .unwrap();
+    let repo = home.root.join("sample-project");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join(".git/HEAD"), "ref: refs/heads/release/twilight\n").unwrap();
+    let state = json!({"thread":{"id":"t", "workspace":{"cwd":repo},"model":{"id":"Model"}}});
+    let mut child = Command::new(&home.binary)
+        .env("CODEX_HOME", &home.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for id in 1.. {
+        writeln!(input, "{}", read(id, state.clone())).unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], id);
+        let tree = footer(&reply);
+        if !tree.is_null() {
+            let labels = powerline_labels(&tree);
+            assert_eq!(labels.first().unwrap(), "✦ Model");
+            assert_eq!(labels.last().unwrap(), "—\u{a0}tok/s");
+            if labels
+                == [
+                    "✦ Model",
+                    "sample-project",
+                    "\u{e0a0} release/twilight",
+                    "—\u{a0}tok/s",
+                ]
+            {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "repository fields did not appear: {tree}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
 }
 
 #[test]

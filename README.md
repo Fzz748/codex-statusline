@@ -101,6 +101,8 @@ Only one footer provider is displayed at a time. To switch back without uninstal
 
 ## Configure the display
 
+The MCP server answers discovery requests while its display configuration loads. On a slow disk the first footer can be empty. Codex picks up the configured fields on a later refresh.
+
 If the provider's `config.json` is absent or omits `fields`, the provider reads `[tui].status_line` once at startup from `config.toml` in the app-server host’s Codex home. It keeps supported fields in order and places `tps` at the end exactly once. Repeated native fields are shown unless they would push the footer over Codex’s rendering limits. Restart Codex to pick up edits to the native list. To customize the style while inheriting that list, copy the [base example](config.example.json) to **`config.json` next to the installed executable**.
 
 The provider uses `CODEX_HOME` when set. If the stdio MCP environment omits it, the installed executable finds the Codex home from its location under `<Codex home>/codex-statusline/`. A standalone binary run from another directory falls back to `~/.codex` (`%USERPROFILE%\.codex` on Windows).
@@ -171,7 +173,8 @@ Use the snake_case names below for an explicit provider `fields` list. The full 
 - `cache_hit_rate` shows the share of this thread’s cumulative input tokens served from cache. It divides `cache_read_input_tokens` by `total_input_tokens` and displays the result as a percentage. For example, 8,000 cache-read tokens out of 10,000 input tokens display as `Cache 80%`. Cache writes and output tokens do not count as cache hits. A reported zero cache count with positive input yields 0%. If either count is missing or total input is zero, `show_missing` controls whether the field shows a dash or is hidden.
 - `thread_title` uses the reported name when available and falls back to the thread ID. `run_state` and `total_output_tokens` are aliases for `agent_state` and `output_tokens`.
 - `git_branch`, `project_name`, `branch_changes`, `raw_output`, `thread_name`, `workspace_headline`, and `profile` hide when unavailable. Other missing values can use `show_missing`. Missing credits and USD cost are independent.
-- `current_dir` displays the path reported in the snapshot. `project_name` uses the local Git checkout directory, including the root of a linked worktree. `hostname` is the **app-server host’s** OS hostname. A remote TUI can display a different hostname in its built-in footer.
+- `git_branch` and `project_name` are looked up in the background on the app-server host. They appear on a subsequent footer refresh when the result is ready. `project_name` uses the local checkout’s root directory name, including for a linked worktree.
+- `current_dir` displays the path reported in the snapshot. `hostname` is the **app-server host’s** OS hostname. A remote TUI can display a different hostname in its built-in footer.
 - `branch_changes` refreshes in the background only when selected. It counts committed line changes from the default branch’s merge base to `HEAD`, using a local symbolic remote HEAD or, as a fallback, a local `main` or `master` ref. Results are cached per workspace and commit pair. Worktree edits, staged edits, and untracked files are outside this count. The lookup uses existing local Git data and hides the field when there is no usable local base.
 
 ### Quota reset fields
@@ -196,7 +199,7 @@ Codex reports cumulative output tokens in its status-line snapshot. It may repor
 ## Troubleshooting
 
 - **No provider in the menu:** Run `codex features list` and look for `tui_extensions_statusline`. Verify the MCP registration with `codex mcp list` on the app-server host, then restart Codex and open a new chat.
-- **Footer stopped updating:** Press **F2** to inspect the error and reselect **Codex Statusline** to restart polling.
+- If you see **Status line timed out · /statusline**, open `/statusline` → **Choose a status line provider** and reselect **Codex Statusline** to restart polling. Codex CLI 0.171.0 uses this message both when provider lookup exceeds 5 seconds and when a single footer resource read exceeds 1 second. [Lookup timeout](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/statusline_provider.rs#L28) · [Footer reader](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/statusline_reader.rs)
 
 ## Release targets
 

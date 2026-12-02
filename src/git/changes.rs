@@ -1,28 +1,9 @@
+use super::cache::DirectoryCache;
 use super::hidden_command;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
 
-const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
-const CACHE_CAPACITY: usize = 32;
-const QUEUE_CAPACITY: usize = 8;
-
-pub struct BranchChanges {
-    queue: mpsc::SyncSender<PathBuf>,
-    cache: Arc<Mutex<Cache>>,
-}
-
-type Cache = HashMap<PathBuf, Entry>;
-
-struct Entry {
-    checked_at: Option<Instant>,
-    last_read: Instant,
-    pending: bool,
-    result: Option<CommittedChanges>,
-}
+pub struct BranchChanges(DirectoryCache<CommittedChanges>);
 
 #[derive(Clone)]
 struct CommittedChanges {
@@ -49,64 +30,11 @@ impl std::fmt::Display for LineChanges {
 
 impl BranchChanges {
     pub fn start() -> Option<Self> {
-        let (queue, jobs) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let cache = Arc::new(Mutex::new(Cache::new()));
-        let worker_cache = Arc::clone(&cache);
-        thread::Builder::new()
-            .name("statusline-git".to_owned())
-            .spawn(move || refresh(jobs, worker_cache))
-            .ok()?;
-        Some(Self { queue, cache })
+        DirectoryCache::with_worker("statusline-git-diff", committed_changes).map(Self)
     }
 
     pub fn get(&self, cwd: &Path) -> Option<LineChanges> {
-        self.get_at(cwd, Instant::now())
-    }
-
-    fn get_at(&self, cwd: &Path, now: Instant) -> Option<LineChanges> {
-        let mut cache = self.cache.lock().ok()?;
-        if cache.len() >= CACHE_CAPACITY && !cache.contains_key(cwd) {
-            let oldest = cache
-                .iter()
-                .filter(|(_, entry)| !entry.pending)
-                .min_by_key(|(_, entry)| entry.last_read)
-                .map(|(path, _)| path.clone())?;
-            cache.remove(&oldest);
-        }
-        let entry = cache.entry(cwd.to_owned()).or_insert(Entry {
-            checked_at: None,
-            last_read: now,
-            pending: false,
-            result: None,
-        });
-        entry.last_read = now;
-        if !entry.pending
-            && entry
-                .checked_at
-                .is_none_or(|at| now.saturating_duration_since(at) >= REFRESH_INTERVAL)
-            && self.queue.try_send(cwd.to_owned()).is_ok()
-        {
-            entry.pending = true;
-        }
-        entry.result.as_ref().map(|result| result.lines)
-    }
-}
-
-fn refresh(jobs: mpsc::Receiver<PathBuf>, cache: Arc<Mutex<Cache>>) {
-    for cwd in jobs {
-        let previous = cache
-            .lock()
-            .ok()
-            .and_then(|entries| entries.get(&cwd)?.result.clone());
-        // Run every Git subprocess outside the lock used by the MCP read path.
-        let result = committed_changes(&cwd, previous);
-        if let Ok(mut entries) = cache.lock()
-            && let Some(entry) = entries.get_mut(&cwd)
-        {
-            entry.result = result;
-            entry.pending = false;
-            entry.checked_at = Some(Instant::now());
-        }
+        self.0.get(cwd).map(|result| result.lines)
     }
 }
 
@@ -222,11 +150,14 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::git::cache::REFRESH_INTERVAL;
     use std::fs;
     use std::io::ErrorKind;
+    use std::path::PathBuf;
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     pub(crate) struct RepoFixture(pub(crate) PathBuf);
 
@@ -347,7 +278,7 @@ pub(super) mod tests {
         );
 
         run(&feature, &["commit", "-m", "Commit staged edit"]);
-        cache.get_at(&feature, Instant::now() + REFRESH_INTERVAL);
+        cache.0.get_at(&feature, Instant::now() + REFRESH_INTERVAL);
         wait_for(
             &cache,
             &feature,
@@ -361,7 +292,7 @@ pub(super) mod tests {
             &feature,
             &["update-ref", "refs/remotes/upstream/trunk", "HEAD"],
         );
-        cache.get_at(&feature, Instant::now() + REFRESH_INTERVAL);
+        cache.0.get_at(&feature, Instant::now() + REFRESH_INTERVAL);
         wait_for(
             &cache,
             &feature,

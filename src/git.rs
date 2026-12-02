@@ -1,3 +1,4 @@
+mod cache;
 mod changes;
 
 pub use changes::BranchChanges;
@@ -11,8 +12,31 @@ use std::sync::OnceLock;
 
 const MAX_METADATA_BYTES: u64 = 4096;
 
-pub fn branch(cwd: &Path) -> Option<String> {
-    let (_, dir) = repository(cwd)?;
+pub type CheckoutCache = cache::DirectoryCache<Checkout>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkout {
+    pub branch: Option<String>,
+    pub project_name: Option<String>,
+}
+
+impl CheckoutCache {
+    pub fn start() -> Option<Self> {
+        Self::with_worker("statusline-git-metadata", |cwd, _| checkout(cwd))
+    }
+}
+
+fn checkout(cwd: &Path) -> Option<Checkout> {
+    let (root, dir) = repository(cwd)?;
+    Some(Checkout {
+        branch: branch(&dir),
+        project_name: root
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+    })
+}
+
+fn branch(dir: &Path) -> Option<String> {
     let head = read_metadata(&dir.join("HEAD"))?;
     let name = head
         .trim_end_matches(['\r', '\n'])
@@ -25,12 +49,6 @@ pub fn branch(cwd: &Path) -> Option<String> {
         return None;
     }
     Some(name.to_owned())
-}
-
-pub fn project_name(cwd: &Path) -> Option<String> {
-    let (root, _) = repository(cwd)?;
-    root.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
 }
 
 pub fn hostname() -> Option<&'static str> {
@@ -109,6 +127,66 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn slow_checkout_reads_return_cached_values_only_for_the_requested_directory() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let (started, requests) = mpsc::channel();
+        let (release, responses) = mpsc::channel::<Checkout>();
+        let timeout = Duration::from_secs(5);
+        let cache = CheckoutCache::with_worker("test-slow-checkout", move |cwd, _| {
+            started.send(cwd.to_owned()).unwrap();
+            Some(
+                responses
+                    .recv_timeout(timeout)
+                    .expect("reader waited for the worker"),
+            )
+        })
+        .unwrap();
+        let a = Path::new("repo-a");
+        let b = Path::new("repo-b");
+        let first = Checkout {
+            project_name: Some("a".into()),
+            branch: Some("main".into()),
+        };
+        let next = Checkout {
+            project_name: Some("a".into()),
+            branch: Some("feature".into()),
+        };
+        let other = Checkout {
+            project_name: Some("b".into()),
+            branch: None,
+        };
+
+        let wait_for = |cwd: &Path, expected: &Checkout| {
+            let deadline = Instant::now() + timeout;
+            while cache.get(cwd).as_ref() != Some(expected) {
+                assert!(Instant::now() < deadline, "checkout result did not arrive");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+
+        assert_eq!(cache.get(a), None);
+        assert_eq!(requests.recv_timeout(timeout).unwrap(), a);
+        assert_eq!(cache.get(a), None);
+        assert_eq!(cache.get(b), None);
+        release.send(first.clone()).unwrap();
+        assert_eq!(requests.recv_timeout(timeout).unwrap(), b);
+        wait_for(a, &first);
+        assert_eq!(cache.get(b), None);
+        release.send(other.clone()).unwrap();
+        wait_for(b, &other);
+
+        let refresh = Instant::now() + cache::REFRESH_INTERVAL;
+        assert_eq!(cache.get_at(a, refresh).as_ref(), Some(&first));
+        assert_eq!(requests.recv_timeout(timeout).unwrap(), a);
+        assert_eq!(cache.get(a).as_ref(), Some(&first));
+        assert_eq!(cache.get(b).as_ref(), Some(&other));
+        release.send(next.clone()).unwrap();
+        wait_for(a, &next);
+    }
+
+    #[test]
     fn reads_checkout_and_linked_worktree_heads() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -127,22 +205,17 @@ mod tests {
         .unwrap();
         let linked_head = root.join("repo/.git/worktrees/linked/HEAD");
         fs::write(&linked_head, "ref: refs/heads/feature/layout\n").unwrap();
-        let main = branch(&root.join("repo/src"));
-        let linked = branch(&root.join("linked"));
-        assert_eq!(
-            project_name(&root.join("repo/src")).as_deref(),
-            Some("repo")
-        );
-        assert_eq!(
-            project_name(&root.join("linked")).as_deref(),
-            Some("linked")
-        );
-        assert_eq!(project_name(&root.join("missing")), None);
+        let main = checkout(&root.join("repo/src")).unwrap();
+        let linked = checkout(&root.join("linked")).unwrap();
+        assert_eq!(main.project_name.as_deref(), Some("repo"));
+        assert_eq!(linked.project_name.as_deref(), Some("linked"));
+        assert_eq!(main.branch.as_deref(), Some("main"));
+        assert_eq!(linked.branch.as_deref(), Some("feature/layout"));
+        assert_eq!(checkout(&root.join("missing")), None);
         fs::write(linked_head, "8717ca7cc936f7131e0f40daba54c4b6e1e056dd\n").unwrap();
-        let detached = branch(&root.join("linked"));
+        let detached = checkout(&root.join("linked")).unwrap();
         fs::remove_dir_all(&root).unwrap();
-        assert_eq!(main.as_deref(), Some("main"));
-        assert_eq!(linked.as_deref(), Some("feature/layout"));
-        assert_eq!(detached, None);
+        assert_eq!(detached.branch, None);
+        assert_eq!(detached.project_name.as_deref(), Some("linked"));
     }
 }
