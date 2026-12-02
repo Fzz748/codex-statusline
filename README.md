@@ -45,6 +45,8 @@ Only one footer provider is displayed at a time. To switch back without uninstal
 
 ## Configure the display
 
+The MCP server answers discovery requests while its display configuration loads. On a slow disk the first footer can be empty. Codex picks up the configured fields on a later refresh.
+
 If the provider's `config.json` is absent or omits `fields`, the provider reads `[tui].status_line` once at startup from `config.toml` in the app-server host’s Codex home. It keeps supported fields in order and places `tps` at the end exactly once. Repeated native fields are shown unless they would push the footer over Codex’s rendering limits. Restart Codex to pick up edits to the native list. To customize the style while inheriting that list, copy the [base example](config.example.json) to **`config.json` next to the installed executable**.
 
 The provider uses `CODEX_HOME` when set. If the stdio MCP environment omits it, the installed executable finds the Codex home from its location under `<Codex home>/codex-statusline/`. A standalone binary run from another directory falls back to `~/.codex` (`%USERPROFILE%\.codex` on Windows).
@@ -82,12 +84,16 @@ To keep the four-field footer shown in the screenshot, set `"fields": ["model", 
 | --- | --- |
 | `fields` | Optional override for the complete list and its display order. [Available fields](#available-fields) · [Full example](config.full.example.json) |
 | `layout` | `powerline` (default), `strip`, `row`, `column`, or `plain`. |
-| `theme` | Powerline palette: `twilight` (default warm purple gradient) or `classic` (256-color palette). |
+| `theme` | Powerline palette. Choose `twilight` (default) or `classic`. |
 | `powerline_style` | `slant` (default), `angled` (arrows), or `flat` (no separator glyphs). Older `rounded` settings fall back to `slant`. |
 | `powerline_glyphs` | Toggle special separator glyphs. Use a Powerline-compatible or Nerd Font in **your terminal** if they appear as boxes. |
 | `use_colors`, `colors` | Toggle colors or override colors per field. Use a named theme/basic color, a `#RRGGBB` value, or `null` to use the layout’s base color. |
 | `show_missing` | Show a dash for unavailable values where a placeholder applies. |
 | `gap`, `wrap` | Adjust spacing (0–8) and wrapping in row or strip layouts. Powerline ignores `gap`. |
+
+Twilight uses its warm gradient when the app-server environment indicates truecolor or 256-color support. With basic or unknown color support, Powerline uses named ANSI background colors. Detection is automatic in PowerShell too. Set `NO_COLOR=1` or `"use_colors": false` to disable colors.
+
+For an existing installation, rerun the updated installer on the app-server host and restart Codex. The installer configures the MCP server to receive terminal hints such as `TERM` and `COLORTERM`, without setting `FORCE_COLOR` or editing your shell profile. With a remote app-server or a filtered environment, those hints can differ from the display terminal’s capabilities, and the footer may use basic colors.
 
 Powerline glyphs are enabled by default. If your terminal font does not support them, set `"powerline_glyphs": false` to keep the color segments without separators. Set `"use_colors": false` for a plain, dot-separated footer. If you register the provider yourself, you can pass `--config <path>` to select an existing configuration file.
 
@@ -133,7 +139,8 @@ Use the snake_case names below for an explicit provider `fields` list. The full 
 - `cache_hit_rate` shows the share of this thread’s cumulative input tokens served from cache. It divides `cache_read_input_tokens` by `total_input_tokens` and displays the result as a percentage. For example, 8,000 cache-read tokens out of 10,000 input tokens display as `Cache 80%`. Cache writes and output tokens do not count as cache hits. A reported zero cache count with positive input yields 0%. If either count is missing or total input is zero, `show_missing` controls whether the field shows a dash or is hidden.
 - `thread_title` uses the reported name when available and falls back to the thread ID. `run_state` and `total_output_tokens` are aliases for `agent_state` and `output_tokens`.
 - `git_branch`, `project_name`, `branch_changes`, `raw_output`, `thread_name`, `workspace_headline`, and `profile` hide when unavailable. Other missing values can use `show_missing`. Missing credits and USD cost are independent.
-- `current_dir` displays the path reported in the snapshot. `project_name` uses the local Git checkout directory, including the root of a linked worktree. `hostname` is the **app-server host’s** OS hostname. A remote TUI can display a different hostname in its built-in footer.
+- `git_branch` and `project_name` are looked up in the background on the app-server host. They appear on a subsequent footer refresh when the result is ready. `project_name` uses the local checkout’s root directory name, including for a linked worktree.
+- `current_dir` displays the path reported in the snapshot. `hostname` is the **app-server host’s** OS hostname. A remote TUI can display a different hostname in its built-in footer.
 - `branch_changes` refreshes in the background only when selected. It counts committed line changes from the default branch’s merge base to `HEAD`, using a local symbolic remote HEAD or, as a fallback, a local `main` or `master` ref. Results are cached per workspace and commit pair. Worktree edits, staged edits, and untracked files are outside this count. The lookup uses existing local Git data and hides the field when there is no usable local base.
 
 ### Quota reset fields
@@ -158,7 +165,7 @@ Codex reports cumulative output tokens in its status-line snapshot. It may repor
 ## Troubleshooting
 
 - **No provider in the menu:** Run `codex features list` and look for `tui_extensions_statusline`. Verify the MCP registration with `codex mcp list` on the app-server host, then restart Codex and open a new chat.
-- **Footer stopped updating:** Press **F2** to inspect the error and reselect **Codex Statusline** to restart polling.
+- If you see **Status line timed out · /statusline**, open `/statusline` → **Choose a status line provider** and reselect **Codex Statusline** to restart polling. Codex CLI 0.171.0 uses this message both when provider lookup exceeds 5 seconds and when a single footer resource read exceeds 1 second. [Lookup timeout](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/statusline_provider.rs#L28) · [Footer reader](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/statusline_reader.rs)
 
 ## Update, roll back, or uninstall
 

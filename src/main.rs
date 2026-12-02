@@ -12,6 +12,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc;
+use std::thread;
 
 fn main() -> ExitCode {
     match run() {
@@ -62,6 +64,22 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn serve(path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new()
+        .name("statusline-config".into())
+        .spawn(move || {
+            let config = load_provider_config(path).map_err(|error| {
+                let message = format!("Could not load provider configuration: {error}");
+                eprintln!("codex-statusline: {message}");
+                message
+            });
+            let _ = sender.send(config);
+        })?;
+    mcp::serve(io::stdin().lock(), io::stdout().lock(), receiver)?;
+    Ok(())
+}
+
+fn load_provider_config(path: Option<PathBuf>) -> Result<render::Config, Box<dyn Error>> {
     let mut config = match path {
         Some(path) => load_config(&path)?,
         None => {
@@ -73,9 +91,9 @@ fn serve(path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
             }
         }
     };
+    config.detect_terminal_colors();
     config.inherit_native_fields();
-    mcp::serve(io::stdin().lock(), io::stdout().lock(), config)?;
-    Ok(())
+    Ok(config)
 }
 
 fn codex_home(provider_executable: Option<&Path>) -> Result<PathBuf, Box<dyn Error>> {
