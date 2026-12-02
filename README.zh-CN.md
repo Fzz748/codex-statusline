@@ -140,12 +140,16 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 | --- | --- |
 | `fields` | 可选，显式指定完整字段列表及显示顺序。[可用字段](#可用字段) · [完整配置示例](config.full.example.json) |
 | `layout` | `powerline`（默认）、`strip`、`row`、`column` 或 `plain`。 |
-| `theme` | Powerline 配色：`twilight`（默认暖紫渐变）或 `classic`（经典 256 色）。 |
+| `theme` | Powerline 配色可选 `twilight`（默认）或 `classic`。 |
 | `powerline_style` | `slant`（默认斜切）、`angled`（箭头）或 `flat`（平接）。已有配置中的 `rounded` 会按 `slant` 显示。 |
 | `powerline_glyphs` | 切换专用分隔字形。如果显示成方框，把**终端字体**改为兼容 Powerline 的字体或 Nerd Font。 |
 | `use_colors`、`colors` | 开关彩色显示，或按字段覆盖颜色。支持主题色、基本颜色名、`#RRGGBB`，或用 `null` 沿用布局的基础颜色。 |
 | `show_missing` | 为支持占位的缺失值显示横线。 |
 | `gap`、`wrap` | 调整间距（0–8），以及横排或色带布局是否换行。Powerline 不使用 `gap`。 |
+
+如果 app-server 的环境信息表明终端支持真彩色或 256 色，Twilight 就会使用暖紫渐变。如果只支持基础色或无法确定颜色能力，Powerline 会使用具名 ANSI 背景色。PowerShell 下也会自动识别。设置 `NO_COLOR=1` 或 `"use_colors": false` 可以关闭颜色。
+
+已有安装可在 app-server 主机上重新运行新版安装器，然后重启 Codex。安装器会配置 MCP 服务，使其能接收 `TERM`、`COLORTERM` 等终端环境变量，无需手动设置 `FORCE_COLOR` 或编辑 PowerShell 配置文件。远程连接或环境变量被过滤时，app-server 收到的信息可能与显示终端的实际能力不同，此时底栏可能使用基础色。
 
 想在终端默认背景上显示彩色文字，可以在插件 JSON 中选择横排布局。[横排效果图](screenshots/codex-statusline-row.png)
 

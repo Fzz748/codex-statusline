@@ -75,6 +75,24 @@ fn installs_and_reruns_with_a_global_config_containing_existing_settings() {
         doc["tui"]["status_line_provider"]["server"].as_str(),
         Some("codex-statusline")
     );
+    let variables: Vec<_> = doc["mcp_servers"]["codex-statusline"]["env_vars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        variables,
+        [
+            "TERM",
+            "COLORTERM",
+            "TERM_PROGRAM",
+            "WT_SESSION",
+            "FORCE_COLOR",
+            "NO_COLOR"
+        ]
+    );
+    assert!(doc["mcp_servers"]["existing"].get("env_vars").is_none());
     let executable = doc["mcp_servers"]["codex-statusline"]["command"]
         .as_str()
         .unwrap();

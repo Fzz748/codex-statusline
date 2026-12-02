@@ -43,6 +43,15 @@ impl McpHome {
         }
         unreachable!()
     }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.binary);
+        command
+            .env("CODEX_HOME", &self.root)
+            .env_remove("NO_COLOR")
+            .env("FORCE_COLOR", "3");
+        command
+    }
 }
 
 impl Drop for McpHome {
@@ -66,8 +75,7 @@ fn exchange_in_home(
     config: Option<&Path>,
     home: &McpHome,
 ) -> (Vec<Value>, String) {
-    let mut command = Command::new(&home.binary);
-    command.env("CODEX_HOME", &home.root);
+    let mut command = home.command();
     if let Some(config) = config {
         command.arg("--config").arg(config);
     }
@@ -320,8 +328,8 @@ fn polls_fill_in_repository_fields_in_the_inherited_order() {
     fs::create_dir_all(repo.join(".git")).unwrap();
     fs::write(repo.join(".git/HEAD"), "ref: refs/heads/release/twilight\n").unwrap();
     let state = json!({"thread":{"id":"t", "workspace":{"cwd":repo},"model":{"id":"Model"}}});
-    let mut child = Command::new(&home.binary)
-        .env("CODEX_HOME", &home.root)
+    let mut child = home
+        .command()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -510,7 +518,7 @@ fn installed_provider_finds_its_codex_home_when_the_launcher_filters_environment
         .unwrap();
     }
     for (codex_home, expected) in [(None, "Demo"), (Some(&explicit), "/demo")] {
-        let mut command = Command::new(&home.binary);
+        let mut command = home.command();
         command
             .env_remove("CODEX_HOME")
             .env("HOME", &user_home)
@@ -550,6 +558,86 @@ fn colored_row_renders_only_foreground_text_in_native_field_order() {
             {"type":"text","props":{"color":"status-usage"},"children":["TPS —"]}
         ]})
     );
+}
+
+#[test]
+fn powerline_adapts_its_colors_to_the_provider_environment() {
+    const ANSI: [&str; 8] = [
+        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    ];
+    let home = McpHome::new();
+    let settings = home.binary.with_file_name("config.json");
+    let snapshot = json!({"thread":{"model":{"id":"Model"},
+        "usage":{"context":{"used_percentage":60}}}});
+    let render = |force: Option<&str>, no_color: bool, use_colors: bool| {
+        fs::write(
+            &settings,
+            json!({"fields":["model","context_remaining","tps"],"use_colors":use_colors})
+                .to_string(),
+        )
+        .unwrap();
+        let mut command = home.command();
+        command.env_remove("FORCE_COLOR");
+        if let Some(level) = force {
+            command.env("FORCE_COLOR", level);
+        }
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        let (replies, warnings) =
+            exchange_with_command([read(1, snapshot.clone()).to_string()], &mut command);
+        assert!(warnings.is_empty(), "{warnings}");
+        let tree = footer(&replies[0]);
+        assert_supported_ui(&tree);
+        tree
+    };
+    let rich = render(Some("3"), false, true);
+    let basic = render(Some("1"), false, true);
+    let expected = ["✦ Model", "━━─── 40%", "—\u{a0}tok/s"];
+    assert_eq!(powerline_labels(&rich), expected);
+    assert_eq!(powerline_labels(&basic), expected);
+    let rich_rows = rich["children"].as_array().unwrap();
+    assert_eq!(rich_rows[1]["props"]["background"], "#4E3357");
+    assert_eq!(rich_rows[5]["props"]["background"], "#80514C");
+
+    let rows = basic["children"].as_array().unwrap();
+    assert_eq!(rows.len(), 7);
+    let glyph = |row: usize| &rows[row]["children"][0];
+    let bg = |row: usize| &rows[row]["props"]["background"];
+    assert!(bg(0).is_null());
+    assert_eq!(glyph(0)["children"][0], "\u{e0ba}");
+    assert_eq!(&glyph(0)["props"]["color"], bg(1));
+    for index in [1, 3, 5] {
+        let background = bg(index).as_str().unwrap();
+        assert!(ANSI.contains(&background), "{background}");
+        let bridge = glyph(index + 1);
+        assert_eq!(bridge["children"][0], "\u{e0bc}");
+        assert_eq!(bridge["props"]["color"], background);
+        if index + 2 < rows.len() {
+            assert_eq!(bg(index + 1), bg(index + 2));
+            assert_ne!(bg(index), bg(index + 2));
+        } else {
+            assert!(bg(index + 1).is_null());
+        }
+        let text = rows[index]["children"].as_array().unwrap().last().unwrap();
+        for run in text["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|run| run.is_object())
+        {
+            let foreground = run["props"]["color"].as_str().unwrap();
+            assert!(ANSI.contains(&foreground), "{foreground}");
+            assert_ne!(foreground, background);
+        }
+    }
+
+    let disabled = render(Some("3"), false, false);
+    assert_eq!(render(None, true, true), disabled);
+    let serialized = disabled.to_string();
+    assert!(!serialized.contains("color") && !serialized.contains("background"));
+    assert!(!serialized.contains(['\u{e0ba}', '\u{e0bc}', '\u{e0b0}']));
+    assert_eq!(serialized.matches(" · ").count(), 2);
 }
 
 #[test]

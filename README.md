@@ -140,12 +140,16 @@ To keep the four-field footer shown in the screenshot, set `"fields": ["model", 
 | --- | --- |
 | `fields` | Optional override for the complete list and its display order. [Available fields](#available-fields) · [Full example](config.full.example.json) |
 | `layout` | `powerline` (default), `strip`, `row`, `column`, or `plain`. |
-| `theme` | Powerline palette: `twilight` (default warm purple gradient) or `classic` (256-color palette). |
+| `theme` | Powerline palette. Choose `twilight` (default) or `classic`. |
 | `powerline_style` | `slant` (default), `angled` (arrows), or `flat` (no separator glyphs). Existing configurations that specify `rounded` use `slant`. |
 | `powerline_glyphs` | Toggle special separator glyphs. Use a Powerline-compatible or Nerd Font in **your terminal** if they appear as boxes. |
 | `use_colors`, `colors` | Toggle colors or override colors per field. Use a named theme/basic color, a `#RRGGBB` value, or `null` to use the layout’s base color. |
 | `show_missing` | Show a dash for unavailable values where a placeholder applies. |
 | `gap`, `wrap` | Adjust spacing (0–8) and wrapping in row or strip layouts. Powerline ignores `gap`. |
+
+Twilight uses its warm gradient when the app-server environment indicates truecolor or 256-color support. With basic or unknown color support, Powerline uses named ANSI background colors. Detection is automatic in PowerShell too. Set `NO_COLOR=1` or `"use_colors": false` to disable colors.
+
+For an existing installation, rerun the updated installer on the app-server host and restart Codex. The installer configures the MCP server to receive terminal hints such as `TERM` and `COLORTERM`, without setting `FORCE_COLOR` or editing your shell profile. With a remote app-server or a filtered environment, those hints can differ from the display terminal’s capabilities, and the footer may use basic colors.
 
 To show colored text on your terminal’s default background, use the row layout in the provider JSON. [Row screenshot](screenshots/codex-statusline-row.png)
 

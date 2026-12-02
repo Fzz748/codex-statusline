@@ -91,6 +91,7 @@ fn load_provider_config(path: Option<PathBuf>) -> Result<render::Config, Box<dyn
             }
         }
     };
+    config.detect_terminal_colors();
     config.inherit_native_fields();
     Ok(config)
 }

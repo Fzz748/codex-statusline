@@ -1,4 +1,5 @@
 mod native;
+mod terminal;
 
 use crate::git;
 use crate::quota;
@@ -8,6 +9,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
+use terminal::TerminalColors;
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -109,10 +111,31 @@ struct PowerlinePalette {
 }
 
 impl Theme {
-    fn palette(self, field: Field, index: usize, count: usize) -> PowerlinePalette {
-        let [background, foreground, muted] = match self {
-            Self::Twilight => twilight_colors(index, count),
-            Self::Classic => field.classic_colors().map(str::to_owned),
+    fn palette(
+        self,
+        field: Field,
+        index: usize,
+        count: usize,
+        colors: TerminalColors,
+    ) -> PowerlinePalette {
+        let [background, foreground, muted] = match (self, colors) {
+            (_, TerminalColors::Basic) if field == Field::ContextRemaining => {
+                // Keep green, yellow and red legible at every position in the ribbon.
+                ["black", "white", "cyan"].map(str::to_owned)
+            }
+            (Self::Twilight, TerminalColors::Basic) => {
+                const SEGMENTS: [[&str; 3]; 3] = [
+                    ["magenta", "white", "yellow"],
+                    ["blue", "white", "cyan"],
+                    ["red", "white", "yellow"],
+                ];
+                SEGMENTS[index % SEGMENTS.len()].map(str::to_owned)
+            }
+            (Self::Classic, TerminalColors::Basic) => {
+                field.section().basic_palette().map(str::to_owned)
+            }
+            (Self::Twilight, _) => twilight_colors(index, count),
+            (Self::Classic, _) => field.classic_colors().map(str::to_owned),
         };
         PowerlinePalette {
             background,
@@ -155,14 +178,24 @@ enum Section {
 }
 
 impl Section {
-    fn palette(self) -> (&'static str, &'static str, &'static str) {
+    fn basic_palette(self) -> [&'static str; 3] {
         match self {
-            // Backgrounds use distinct 256-color palette entries. Named
-            // accents also survive on terminals that only offer 16 colors.
-            Self::Model => ("#005F5F", "#D7FFFA", "cyan"),
-            Self::Throughput => ("#005F00", "#E6FFE1", "green"),
-            Self::Limits => ("#5F5F00", "#FFF0C3", "yellow"),
-            Self::Agent => ("#5F005F", "#F2E3FF", "magenta"),
+            Self::Model => ["blue", "white", "cyan"],
+            Self::Throughput => ["yellow", "black", "blue"],
+            Self::Limits => ["green", "black", "blue"],
+            Self::Agent => ["magenta", "white", "yellow"],
+        }
+    }
+
+    fn strip_palette(self, colors: TerminalColors) -> [&'static str; 3] {
+        if colors == TerminalColors::Basic {
+            return self.basic_palette();
+        }
+        match self {
+            Self::Model => ["#005F5F", "#D7FFFA", "cyan"],
+            Self::Throughput => ["#005F00", "#E6FFE1", "green"],
+            Self::Limits => ["#5F5F00", "#FFF0C3", "yellow"],
+            Self::Agent => ["#5F005F", "#F2E3FF", "magenta"],
         }
     }
 }
@@ -176,6 +209,8 @@ pub struct Config {
     unique_native_fields: Option<Vec<Field>>,
     colors: HashMap<Field, Option<String>>,
     use_colors: bool,
+    #[serde(skip)]
+    terminal_colors: TerminalColors,
     layout: Layout,
     gap: u8,
     wrap: bool,
@@ -208,6 +243,7 @@ impl Default for Config {
             unique_native_fields: None,
             colors: HashMap::new(),
             use_colors: true,
+            terminal_colors: TerminalColors::default(),
             layout: Layout::default(),
             gap: 2,
             wrap: true,
@@ -236,6 +272,14 @@ fn plugin_fields<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Vec<Field
 }
 
 impl Config {
+    pub fn detect_terminal_colors(&mut self) {
+        self.terminal_colors = TerminalColors::detect();
+    }
+
+    fn colors_enabled(&self) -> bool {
+        self.use_colors && self.terminal_colors != TerminalColors::Off
+    }
+
     pub fn render(&self, snapshot: Snapshot<'_>, rates: Rates) -> Value {
         self.render_at(snapshot, rates, quota::now_unix())
     }
@@ -318,12 +362,12 @@ impl Config {
     }
 
     fn color<'a>(&'a self, field: Field, default: &'a str) -> Option<&'a str> {
-        if !self.use_colors {
+        if !self.colors_enabled() {
             return None;
         }
         match self.colors.get(&field) {
             Some(None) => None,
-            Some(Some(color)) if valid_color(color) => Some(color),
+            Some(Some(color)) if valid_color(color) => Some(self.terminal_colors.adapt(color)),
             _ => Some(default),
         }
     }
@@ -373,9 +417,13 @@ impl Config {
         let palettes: Vec<_> = visible
             .iter()
             .enumerate()
-            .map(|(index, (field, _))| self.theme.palette(*field, index, visible.len()))
+            .map(|(index, (field, _))| {
+                self.theme
+                    .palette(*field, index, visible.len(), self.terminal_colors)
+            })
             .collect();
-        let (left_glyph, right_glyph) = if self.use_colors && self.powerline_glyphs {
+        let colors_enabled = self.colors_enabled();
+        let (left_glyph, right_glyph) = if colors_enabled && self.powerline_glyphs {
             self.powerline_style.glyphs()
         } else {
             (None, None)
@@ -388,8 +436,8 @@ impl Config {
             ));
         }
         for (index, ((field, value), palette)) in visible.into_iter().zip(&palettes).enumerate() {
-            let pad_left = self.use_colors && (index > 0 || left_glyph.is_none());
-            let pad_right = self.use_colors && left_glyph.is_none();
+            let pad_left = colors_enabled && (index > 0 || left_glyph.is_none());
+            let pad_right = colors_enabled && left_glyph.is_none();
             // Preserve icons, the context bar and speed styling in crowded layouts.
             let compact = dense
                 && !matches!(
@@ -401,7 +449,7 @@ impl Config {
                 if pad_right { "\u{a0}" } else { "" },
             ));
             let content = self.powerline_content(field, value, palette, padding);
-            if self.use_colors {
+            if colors_enabled {
                 let children = if compact {
                     content
                 } else {
@@ -433,7 +481,7 @@ impl Config {
                 segments.extend(content);
             }
         }
-        if !self.use_colors {
+        if !colors_enabled {
             segments = vec![inline_text(segments)];
         }
         json!({"type":"row","props":{"gap":0,"wrap":"nowrap"},"children":segments})
@@ -447,12 +495,13 @@ impl Config {
         padding: Option<(&str, &str)>,
     ) -> Vec<Value> {
         const BOLD: Option<&str> = Some("bold");
-        let muted = self.use_colors.then_some(palette.muted.as_str());
+        let muted = self.colors_enabled().then_some(palette.muted.as_str());
         let foreground = self.color(field, &palette.foreground);
         match value {
             PowerlineValue::Context(remaining) => {
-                let color = self.color(field, context_color(remaining));
-                let empty_color = self.use_colors.then_some("#9B6A75");
+                let (active, empty) = context_colors(remaining, self.terminal_colors);
+                let color = self.color(field, active);
+                let empty_color = self.colors_enabled().then_some(empty);
                 let filled = (remaining * 5.0 / 100.0).round() as usize;
                 let mut bar = Vec::new();
                 if filled > 0 {
@@ -485,7 +534,7 @@ impl Config {
             PowerlineValue::Text(value) if matches!(field, Field::Model | Field::GitBranch) => {
                 let (prefix, weight) = match field {
                     Field::Model => ("✦ ", BOLD),
-                    _ if self.powerline_glyphs => ("\u{e0a0} ", None),
+                    _ if self.powerline_glyphs && self.colors_enabled() => ("\u{e0a0} ", None),
                     _ => ("⎇ ", None),
                 };
                 vec![
@@ -530,8 +579,9 @@ impl Config {
         let panels: Vec<_> = fields
             .chunk_by(|a, b| a.0.section() == b.0.section())
             .map(|panel| {
-                let (background, foreground, accent) = panel[0].0.section().palette();
-                let accent = self.use_colors.then_some(accent);
+                let [background, foreground, accent] =
+                    panel[0].0.section().strip_palette(self.terminal_colors);
+                let accent = self.colors_enabled().then_some(accent);
                 // Codex collapses ASCII space at text edges. A nonbreaking space
                 // keeps one terminal column of padding against the panel boundary.
                 let mut children = Vec::new();
@@ -546,8 +596,14 @@ impl Config {
                     children.push(text(label, self.color(*field, foreground), None));
                 }
                 children.push(json!("\u{a0}"));
-                let background = self.use_colors.then_some(background);
-                let base = self.use_colors.then_some("#F4F4F4");
+                let background = self.colors_enabled().then_some(background);
+                let base = self.colors_enabled().then_some(
+                    if self.terminal_colors == TerminalColors::Basic {
+                        foreground
+                    } else {
+                        "#F4F4F4"
+                    },
+                );
                 json!({
                     "type":"row", "props":{"gap":0,"wrap":"nowrap","background":background},
                     "children":[{"type":"text","props":{"color":base},"children":children}]
@@ -799,14 +855,20 @@ impl Field {
     }
 }
 
-fn context_color(remaining: f64) -> &'static str {
-    if remaining > 35.0 {
-        "#A6E3A1"
-    } else if remaining > 15.0 {
-        "#F9E2AF"
+fn context_colors(remaining: f64, terminal: TerminalColors) -> (&'static str, &'static str) {
+    let [healthy, caution, low, empty] = if terminal == TerminalColors::Basic {
+        ["green", "yellow", "red", "white"]
     } else {
-        "#F38BA8"
-    }
+        ["#A6E3A1", "#F9E2AF", "#F38BA8", "#9B6A75"]
+    };
+    let active = if remaining > 35.0 {
+        healthy
+    } else if remaining > 15.0 {
+        caution
+    } else {
+        low
+    };
+    (active, empty)
 }
 
 fn truncate(value: String, max_chars: usize) -> String {
@@ -1261,7 +1323,7 @@ mod tests {
 
     #[test]
     fn branch_icon_follows_the_powerline_glyph_setting() {
-        let palette = Theme::Twilight.palette(Field::GitBranch, 0, 1);
+        let palette = Theme::Twilight.palette(Field::GitBranch, 0, 1, TerminalColors::Rich);
         for (powerline_glyphs, icon) in [(true, "\u{e0a0} "), (false, "⎇ ")] {
             let config = Config {
                 powerline_glyphs,
@@ -1349,6 +1411,101 @@ mod tests {
         assert_eq!(children[0], text("━━", Some("#ABCDEF"), None));
         assert_eq!(children[1], text("───", Some("#9B6A75"), None));
         assert_eq!(children[3], text("40%", Some("#ABCDEF"), Some("bold")));
+    }
+
+    #[test]
+    fn basic_powerline_keeps_caps_and_context_legible_in_both_themes() {
+        for (theme, backgrounds) in [
+            ("twilight", ["magenta", "black", "red"]),
+            ("classic", ["blue", "black", "yellow"]),
+        ] {
+            let mut config: Config = serde_json::from_value(json!({
+                "theme":theme, "fields":["model","context_remaining","tps"]
+            }))
+            .unwrap();
+            config.terminal_colors = TerminalColors::Basic;
+            for (remaining, active) in [(50, "green"), (35, "yellow"), (15, "red")] {
+                let data =
+                    json!({"thread":{"usage":{"context":{"used_percentage":100-remaining}}}});
+                let tree = config.render(Snapshot::new(&data), Rates::default());
+                assert!(!tree.to_string().contains('#'));
+                let segments = tree["children"].as_array().unwrap();
+                assert_eq!(segments.len(), 7);
+                assert_eq!(
+                    segments[0],
+                    segment_row(None, vec![text("\u{e0ba}", Some(backgrounds[0]), None)])
+                );
+                for (i, background) in backgrounds.iter().enumerate() {
+                    assert_eq!(segments[1 + 2 * i]["props"]["background"], *background);
+                    assert_eq!(
+                        segments[2 + 2 * i],
+                        segment_row(
+                            backgrounds.get(i + 1).copied(),
+                            vec![text("\u{e0bc}", Some(background), None)]
+                        )
+                    );
+                }
+                let bar = &segments[3]["children"][1]["children"];
+                assert_eq!(bar[0]["props"]["color"], active);
+                assert_eq!(bar[1]["props"]["color"], "white");
+                assert_eq!(
+                    bar[3],
+                    text(&format!("{remaining}%"), Some(active), Some("bold"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn basic_palette_keeps_named_and_null_overrides_and_adapts_hex() {
+        let mut config: Config = serde_json::from_value(json!({
+            "fields":["model","provider","context_remaining"], "layout":"strip",
+            "colors":{"model":"status-model", "provider":null, "context_remaining":"#FF0000"}
+        }))
+        .unwrap();
+        config.terminal_colors = TerminalColors::Basic;
+        let data = json!({"thread":{"model":{"provider":"local"}, "usage":{"context":{"used_percentage":50}}}});
+        let tree = config.render(Snapshot::new(&data), Rates::default());
+        assert!(!tree.to_string().contains('#'));
+        let model_panel = &tree["children"][0];
+        assert_eq!(model_panel["props"]["background"], "blue");
+        let labels = &model_panel["children"][0]["children"];
+        assert_eq!(labels[2]["props"]["color"], "status-model");
+        assert!(labels[4].get("props").is_none());
+        let context_panel = &tree["children"][1];
+        assert_eq!(context_panel["props"]["background"], "green");
+        assert_eq!(
+            context_panel["children"][0]["children"][2]["props"]["color"],
+            "red"
+        );
+    }
+
+    #[test]
+    fn terminal_off_matches_explicit_monochrome_in_every_layout() {
+        let data = json!({"thread":{"usage":{"context":{"used_percentage":59}}}});
+        for layout in ["powerline", "strip", "row", "column", "plain"] {
+            let settings = json!({"layout":layout, "fields":["context_remaining","tps"], "colors":{"context_remaining":"green"}});
+            let mut off: Config = serde_json::from_value(settings).unwrap();
+            off.terminal_colors = TerminalColors::Off;
+            let tree = off.render(Snapshot::new(&data), Rates::default());
+            off.terminal_colors = TerminalColors::Rich;
+            off.use_colors = false;
+            assert_eq!(tree, off.render(Snapshot::new(&data), Rates::default()));
+        }
+        let config = Config {
+            terminal_colors: TerminalColors::Off,
+            ..Config::default()
+        };
+        let palette = Theme::Twilight.palette(Field::GitBranch, 0, 1, TerminalColors::Off);
+        assert_eq!(
+            config.powerline_content(
+                Field::GitBranch,
+                PowerlineValue::Text("main".into()),
+                &palette,
+                None
+            ),
+            [text("⎇ ", None, None), text("main", None, None)]
+        );
     }
 
     #[test]
