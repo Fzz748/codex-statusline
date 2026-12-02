@@ -6,11 +6,19 @@ use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const FEATURE: &str = "tui_extensions_statusline";
 const PROVIDER: &str = "status_line_provider";
+const TERMINAL_ENV_VARS: &[&str] = &[
+    "TERM",
+    "COLORTERM",
+    "TERM_PROGRAM",
+    "WT_SESSION",
+    "FORCE_COLOR",
+    "NO_COLOR",
+];
 
 pub fn run(activate: bool) -> Result<()> {
     let codex_home = codex_home(None)?;
@@ -195,27 +203,27 @@ fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Resu
         .to_str()
         .ok_or("Codex requires a UTF-8 MCP executable path")?;
     let servers = table(config.as_table_mut(), "mcp_servers")?;
-    if let Some(previous) = servers.get(NAME) {
-        let Some(server) = previous.as_table_like().filter(|server| {
-            owns_server(*server, command)
-                && server
-                    .get("args")
-                    .is_none_or(|args| args.as_array().is_some_and(|a| a.is_empty()))
-        }) else {
-            return Err(format!(
-                "existing MCP server {NAME} points elsewhere; configuration preserved"
-            )
-            .into());
-        };
-        if server.get("enabled").and_then(Item::as_bool) == Some(false) {
-            return Ok(false);
-        }
-    } else {
+    if !servers.contains_key(NAME) {
         let mut server = Table::new();
         server.insert("command", value(command));
         servers.insert(NAME, Item::Table(server));
     }
+    let server = table(servers, NAME)?;
+    if !owns_server(server, command)
+        || !server
+            .get("args")
+            .is_none_or(|args| args.as_array().is_some_and(|a| a.is_empty()))
+    {
+        return Err(format!(
+            "existing MCP server {NAME} points elsewhere; configuration preserved"
+        )
+        .into());
+    }
 
+    if server.get("enabled").and_then(Item::as_bool) == Some(false) {
+        return Ok(false);
+    }
+    forward_terminal_hints(server)?;
     if !activate {
         return Ok(false);
     }
@@ -246,6 +254,58 @@ fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Resu
         features.insert(FEATURE, value(true));
     }
     Ok(true)
+}
+
+fn forward_terminal_hints(server: &mut dyn TableLike) -> Result<()> {
+    let env_vars = server.entry("env_vars").or_insert(value(Array::new()));
+    let mut missing = TERMINAL_ENV_VARS.to_vec();
+    let mut existing = |name: &str| {
+        missing.retain(|hint| {
+            if cfg!(windows) {
+                !hint.eq_ignore_ascii_case(name)
+            } else {
+                *hint != name
+            }
+        });
+    };
+    if let Some(vars) = env_vars.as_array_mut() {
+        for var in vars.iter() {
+            if let Some(name) = var.as_str() {
+                existing(name);
+            } else if let Some(config) = var.as_inline_table() {
+                existing(scoped_env_name(config)?);
+            } else {
+                return Err(format!(
+                    "mcp_servers.{NAME}.env_vars entries must be names or tables with a name"
+                )
+                .into());
+            }
+        }
+        for name in missing {
+            vars.push(name);
+        }
+    } else if let Some(vars) = env_vars.as_array_of_tables_mut() {
+        for var in vars.iter() {
+            existing(scoped_env_name(var)?);
+        }
+        for name in missing {
+            let mut table = Table::new();
+            table.insert("name", value(name));
+            vars.push(table);
+        }
+    } else {
+        return Err(format!(
+            "mcp_servers.{NAME}.env_vars must be an array of environment variable names or tables"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn scoped_env_name(var: &dyn TableLike) -> Result<&str> {
+    var.get("name")
+        .and_then(Item::as_str)
+        .ok_or_else(|| format!("mcp_servers.{NAME}.env_vars entry requires a string name").into())
 }
 
 fn owns_server(server: &dyn TableLike, command: &str) -> bool {
@@ -379,6 +439,71 @@ mod tests {
             assert!(!register(&mut config, Path::new("test app"), true).unwrap());
             assert_eq!(saved, config.to_string());
             assert!(register(&mut config, Path::new("different"), true).is_err());
+        }
+    }
+
+    #[test]
+    fn skips_terminal_hints_if_managed_server_is_disabled() {
+        let source = "[mcp_servers.codex-statusline]\ncommand = 'test app'\nenabled = false\n";
+        let mut config = source.parse::<DocumentMut>().unwrap();
+        assert!(!register(&mut config, Path::new("test app"), true).unwrap());
+        assert_eq!(source, config.to_string());
+    }
+
+    #[test]
+    fn merges_terminal_hints_with_existing_names_and_scoped_entries() {
+        let source = r#"[mcp_servers.codex-statusline]
+command = 'test app'
+env = { FORCE_COLOR = '2' }
+env_vars = ['USER_CHOICE', { name = 'WT_SESSION', source = 'future-scope' }, 'TERM'] # custom scope
+"#;
+        let mut config = source.parse::<DocumentMut>().unwrap();
+        let cmd = Path::new("test app");
+        register(&mut config, cmd, false).unwrap();
+        let saved = config.to_string();
+        assert!(saved.contains("# custom scope"));
+        let server = &config["mcp_servers"][NAME];
+        assert_eq!(server["env"]["FORCE_COLOR"].as_str(), Some("2"));
+        let vars = server["env_vars"].as_array().unwrap();
+        assert_eq!(vars.len(), TERMINAL_ENV_VARS.len() + 1);
+        assert_eq!(vars.get(0).unwrap().as_str(), Some("USER_CHOICE"));
+        let scoped = vars.get(1).unwrap().as_inline_table().unwrap();
+        assert_eq!(scoped["name"].as_str(), Some("WT_SESSION"));
+        assert_eq!(scoped["source"].as_str(), Some("future-scope"));
+        assert_eq!(vars.get(2).unwrap().as_str(), Some("TERM"));
+        register(&mut config, cmd, false).unwrap();
+        assert_eq!(saved, config.to_string());
+    }
+
+    #[test]
+    fn preserves_table_array_form_and_reports_invalid_env_vars() {
+        let cmd = Path::new("test app");
+        let prefix = "[mcp_servers.codex-statusline]\ncommand = 'test app'\n";
+        let original = format!(
+            "{prefix}[[mcp_servers.codex-statusline.env_vars]]\nname = 'TERM'\nsource = 'local'\n"
+        );
+        let mut config = original.parse::<DocumentMut>().unwrap();
+        register(&mut config, cmd, false).unwrap();
+        let saved = config.to_string();
+        let mut config = saved.parse::<DocumentMut>().unwrap();
+        let vars = config["mcp_servers"][NAME]["env_vars"]
+            .as_array_of_tables()
+            .unwrap();
+        assert_eq!(vars.len(), TERMINAL_ENV_VARS.len());
+        assert_eq!(vars.get(0).unwrap()["source"].as_str(), Some("local"));
+        register(&mut config, cmd, false).unwrap();
+        assert_eq!(saved, config.to_string());
+
+        for value in ["false", "[17]", "[{source='local'}]"] {
+            let original = format!("{prefix}env_vars = {value}\n");
+            let mut config = original.parse::<DocumentMut>().unwrap();
+            let error = register(&mut config, cmd, true).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("mcp_servers.codex-statusline.env_vars")
+            );
+            assert_eq!(config.to_string(), original);
         }
     }
 
