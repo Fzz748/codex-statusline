@@ -165,7 +165,8 @@ Codex 的底栏快照提供累计输出 token，有时整批计数会在模型�
 ## 排查
 
 - **菜单没有 Codex Statusline：** 用 `codex features list` 检查是否有 `tui_extensions_statusline`。在 app-server 所在机器用 `codex mcp list` 确认是否注册，再重启 Codex、打开新对话。
-- 看到 **Status line timed out · /statusline** 时，打开 `/statusline` → **Choose a status line provider**，重新选择 **Codex Statusline** 即可重启轮询。Codex CLI 0.171.0 在查找 Provider 超过 5 秒或单次读取底栏资源超过 1 秒时都会显示这条提示。[查找超时定义](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/statusline_provider.rs#L28) · [底栏读取逻辑](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/statusline_reader.rs)
+- **Status line timed out · /statusline** 在会话中反复出现时，先用 `codex --version` 确认版本。Codex CLI 从 0.175.0 起支持[自动重试](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/tui/src/chatwidget/statusline_reader.rs#L338-L381)。每次读取最多重试两次，前提是上一次请求已结束。安装器默认给本插件设置 `tool_timeout_sec = 5`，让 Codex 能及时结束等待并重试。已有的自定义超时值会保留。
+- **已安装的用户**可以在 app-server 所在机器的全局 `config.toml` 中找到已有的 `[mcp_servers.codex-statusline]`，在该段添加或修改 `tool_timeout_sec = 5`，然后重启 Codex。如果重试耗尽，底栏停止刷新，可打开 `/statusline` → **Choose a status line provider**，重新选择 **Codex Statusline** 恢复轮询。
 
 ## 更新、回退与卸载
 

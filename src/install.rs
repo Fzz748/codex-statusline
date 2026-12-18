@@ -224,6 +224,9 @@ fn register(config: &mut DocumentMut, executable: &Path, activate: bool) -> Resu
         return Ok(false);
     }
     forward_terminal_hints(server)?;
+    // Codex 0.175+ retries a slow read only once the previous request has
+    // finished. Bound it to the TUI's 5 s deadline so it can retry during a stall.
+    server.entry("tool_timeout_sec").or_insert(value(5));
     if !activate {
         return Ok(false);
     }
@@ -443,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn skips_terminal_hints_if_managed_server_is_disabled() {
+    fn leaves_disabled_servers_unchanged() {
         let source = "[mcp_servers.codex-statusline]\ncommand = 'test app'\nenabled = false\n";
         let mut config = source.parse::<DocumentMut>().unwrap();
         assert!(!register(&mut config, Path::new("test app"), true).unwrap());
