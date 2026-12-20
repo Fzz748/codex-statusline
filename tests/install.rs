@@ -93,6 +93,15 @@ fn installs_and_reruns_with_a_global_config_containing_existing_settings() {
         ]
     );
     assert!(doc["mcp_servers"]["existing"].get("env_vars").is_none());
+    assert!(
+        doc["mcp_servers"]["existing"]
+            .get("tool_timeout_sec")
+            .is_none()
+    );
+    assert_eq!(
+        doc["mcp_servers"]["codex-statusline"]["tool_timeout_sec"].as_integer(),
+        Some(5)
+    );
     let executable = doc["mcp_servers"]["codex-statusline"]["command"]
         .as_str()
         .unwrap();
@@ -101,6 +110,33 @@ fn installs_and_reruns_with_a_global_config_containing_existing_settings() {
 
     assert!(install(&home.0, true).status.success());
     assert_eq!(fs::read_to_string(&config).unwrap(), saved);
+}
+
+#[test]
+fn upgrades_missing_timeout_and_preserves_an_explicit_one() {
+    let home = TestHome::new();
+    let config = home.0.join("config.toml");
+    assert!(install(&home.0, false).status.success());
+    let mut doc: DocumentMut = fs::read_to_string(&config).unwrap().parse().unwrap();
+    let server = doc["mcp_servers"]["codex-statusline"]
+        .as_table_mut()
+        .unwrap();
+    server.remove("tool_timeout_sec");
+    server.insert("startup_timeout_sec", toml_edit::value(30));
+    fs::write(&config, doc.to_string()).unwrap();
+
+    assert!(install(&home.0, false).status.success());
+    let upgraded = fs::read_to_string(&config).unwrap();
+    let mut doc: DocumentMut = upgraded.parse().unwrap();
+    let server = &mut doc["mcp_servers"]["codex-statusline"];
+    assert_eq!(server["tool_timeout_sec"].as_integer(), Some(5));
+    assert_eq!(server["startup_timeout_sec"].as_integer(), Some(30));
+
+    server["tool_timeout_sec"] = toml_edit::value(12.5);
+    let custom = doc.to_string();
+    fs::write(&config, &custom).unwrap();
+    assert!(install(&home.0, false).status.success());
+    assert_eq!(fs::read_to_string(&config).unwrap(), custom);
 }
 
 #[test]

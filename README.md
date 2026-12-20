@@ -165,7 +165,8 @@ Codex reports cumulative output tokens in its status-line snapshot. It may repor
 ## Troubleshooting
 
 - **No provider in the menu:** Run `codex features list` and look for `tui_extensions_statusline`. Verify the MCP registration with `codex mcp list` on the app-server host, then restart Codex and open a new chat.
-- If you see **Status line timed out · /statusline**, open `/statusline` → **Choose a status line provider** and reselect **Codex Statusline** to restart polling. Codex CLI 0.171.0 uses this message both when provider lookup exceeds 5 seconds and when a single footer resource read exceeds 1 second. [Lookup timeout](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/statusline_provider.rs#L28) · [Footer reader](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/statusline_reader.rs)
+- If **Status line timed out · /statusline** appears during a session, use Codex CLI 0.175.0 or later for [automatic retries](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/tui/src/chatwidget/statusline_reader.rs#L338-L381). Codex retries a read up to twice, waiting for the previous request to finish before each retry. The installer sets `tool_timeout_sec = 5` for this MCP server so a stalled request can finish in time for a retry. It preserves an explicit timeout.
+- **Existing installations.** In the app-server host’s global `config.toml`, add or update `tool_timeout_sec = 5` in the existing `[mcp_servers.codex-statusline]` section, then restart Codex. If Codex exhausts its retries, open `/statusline` → **Choose a status line provider** and reselect **Codex Statusline** to restart it in the current session.
 
 ## Update, roll back, or uninstall
 
