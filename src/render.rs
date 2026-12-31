@@ -220,7 +220,6 @@ pub struct Config {
     theme: Theme,
     powerline_style: PowerlineStyle,
     powerline_glyphs: bool,
-    cometix_icons: bool,
     cometix_compact: bool,
     #[serde(skip)]
     checkout: OnceLock<Option<git::CheckoutCache>>,
@@ -255,7 +254,6 @@ impl Default for Config {
             theme: Theme::default(),
             powerline_style: PowerlineStyle::default(),
             powerline_glyphs: true,
-            cometix_icons: true,
             cometix_compact: false,
             checkout: OnceLock::new(),
             branch_changes: OnceLock::new(),

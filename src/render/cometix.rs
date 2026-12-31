@@ -130,10 +130,10 @@ impl Config {
         let mut value = value.or_else(|| {
             (self.show_missing && field.show_placeholder(snapshot)).then(|| "—".into())
         })?;
-        let (icon, fallback, shade) = match field {
-            Field::Model | Field::ModelWithReasoning => ("\u{ec81}", "◆", BLUE),
-            Field::ProjectName | Field::CurrentDir => ("\u{f024b}", "▣", GREEN),
-            Field::GitBranch => ("\u{f062c}", "⎇", BLUE),
+        let (icon, shade) = match field {
+            Field::Model | Field::ModelWithReasoning => ("\u{ec81}", BLUE),
+            Field::ProjectName | Field::CurrentDir => ("\u{f024b}", GREEN),
+            Field::GitBranch => ("\u{f062c}", BLUE),
             Field::ContextUsed => {
                 if !self.cometix_compact
                     && let Some(tokens) = snapshot.context_tokens()
@@ -143,15 +143,15 @@ impl Config {
                         format_tokens(tokens).replace('K', "k")
                     ));
                 }
-                ("\u{f0328}", "◔", PURPLE)
+                ("\u{f0328}", PURPLE)
             }
             Field::ContextRemaining => {
                 value.push_str(" left");
-                ("\u{f0328}", "◔", PURPLE)
+                ("\u{f0328}", PURPLE)
             }
             Field::CacheHitRate => {
                 value.push_str(" hit");
-                ("\u{f1c0}", "≈", TEAL)
+                ("\u{f1c0}", TEAL)
             }
             Field::Tps | Field::AverageTps => {
                 value.push_str(" tok/s");
@@ -160,14 +160,14 @@ impl Config {
                 } else if rates.recent.is_none() && rates.last.is_some() {
                     value.push_str(" last");
                 }
-                ("\u{f04c5}", "⇶", ("#9380B5", "magenta"))
+                ("\u{f04c5}", ("#9380B5", "magenta"))
             }
             _ => {
                 let label = field.label(true);
                 if !label.is_empty() {
                     value = format!("{label} {value}");
                 }
-                ("", "", CREAM)
+                ("", CREAM)
             }
         };
         let fg = self.cometix_color(field, shade);
@@ -176,7 +176,6 @@ impl Config {
         } else {
             truncate(value, if self.cometix_compact { 16 } else { 28 })
         };
-        let icon = if self.cometix_icons { icon } else { fallback };
         if icon.is_empty() {
             return Some(text(&value, fg, None));
         }
@@ -200,25 +199,20 @@ impl Config {
     ) -> Option<Value> {
         let (label, reset_at, reset_in) = match period {
             Period::FiveHour => (
-                "5h",
+                "\u{f0150} 5h",
                 Field::FiveHourLimitResetAt,
                 Field::FiveHourLimitResetIn,
             ),
-            Period::Weekly => ("7d", Field::WeeklyLimitResetAt, Field::WeeklyLimitResetIn),
-        };
-        let icon = match (self.cometix_icons, period) {
-            (false, _) => "",
-            (true, Period::FiveHour) => "\u{f0150} ",
-            (true, Period::Weekly) => "\u{f0a33} ",
+            Period::Weekly => (
+                "\u{f0a33} 7d",
+                Field::WeeklyLimitResetAt,
+                Field::WeeklyLimitResetIn,
+            ),
         };
         let Some(used) = snapshot.limit_used(period) else {
-            return self.show_missing.then(|| {
-                text(
-                    &format!("{icon}{label} —"),
-                    self.cometix_color(field, TEAL),
-                    None,
-                )
-            });
+            return self
+                .show_missing
+                .then(|| text(&format!("{label} —"), self.cometix_color(field, TEAL), None));
         };
         let reset = snapshot.limit_reset(period);
         let elapsed = reset.and_then(|r| r.elapsed_percent(now, period.minutes()));
@@ -231,7 +225,7 @@ impl Config {
         };
         let fg = self.cometix_color(field, shade);
         let mut parts = vec![text(
-            &format!("{icon}{label}\u{a0}"),
+            &format!("{label}\u{a0}"),
             self.cometix_color(field, TEAL),
             None,
         )];
@@ -385,18 +379,27 @@ mod tests {
     #[test]
     fn compact_monochrome_uses_real_half_blocks_and_preserves_both_windows() {
         let tree = render(
-            json!({"layout":"cometix","cometix_icons":false,"use_colors":false,"cometix_compact":true}),
+            json!({"layout":"cometix","use_colors":false,"cometix_compact":true}),
             &data(),
         );
         assert!(!tree.to_string().contains("\"color\""));
         assert_eq!(
             content(&tree["children"][0]),
-            "◆ GPT · xhigh | ▣ project | ◔ 2% | ≈ 66% hit"
+            "\u{ec81} GPT · xhigh | \u{f024b} project | \u{f0328} 2% | \u{f1c0} 66% hit"
         );
         assert_eq!(
             content(&tree["children"][1]),
-            "⇶ 43 tok/s | 5h █▄▄▄▄▄▄▄▄░ 13% ⇣74% | 7d ████▀▀░░░░ 55% ⇡15%"
+            "\u{f04c5} 43 tok/s | \u{f0150} 5h █▄▄▄▄▄▄▄▄░ 13% ⇣74% | \u{f0a33} 7d ████▀▀░░░░ 55% ⇡15%"
         );
+    }
+
+    #[test]
+    fn missing_quota_windows_keep_their_clock_and_calendar_icons() {
+        let tree = render(
+            json!({"layout":"cometix","fields":["five_hour_limit","weekly_limit"]}),
+            &Value::Null,
+        );
+        assert_eq!(content(&tree), "\u{f0150} 5h — | \u{f0a33} 7d —");
     }
 
     #[test]
