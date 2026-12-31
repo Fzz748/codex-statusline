@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'Usage: sh install-release.sh [--version VERSION] [--activate]' \
+    printf '%s\n' 'Usage: sh install-release.sh [--version VERSION] [--activate | --icons-only] [--skip-font] [--vscode] [--cursor]' \
         '       sh install-release.sh --uninstall [--purge]'
 }
 
@@ -13,6 +13,10 @@ die() {
 
 version=
 activate=false
+icons_only=false
+skip_font=false
+vscode=false
+cursor=false
 uninstall=false
 purge=false
 while [ "$#" -gt 0 ]; do
@@ -22,6 +26,10 @@ while [ "$#" -gt 0 ]; do
             version=$2
             shift ;;
         --activate) activate=true ;;
+        --icons-only) icons_only=true ;;
+        --skip-font) skip_font=true ;;
+        --vscode) vscode=true ;;
+        --cursor) cursor=true ;;
         --uninstall) uninstall=true ;;
         --purge) purge=true ;;
         --help|-h) usage; exit 0 ;;
@@ -31,7 +39,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if "$uninstall"; then
-    [ -z "$version" ] && ! "$activate" || die '--uninstall accepts only --purge'
+    [ -z "$version" ] && ! "$activate" && ! "$icons_only" && ! "$skip_font" && ! "$vscode" && ! "$cursor" || die '--uninstall accepts only --purge'
     home=${CODEX_HOME:-${HOME:?Set CODEX_HOME or HOME}/.codex}
     install_dir=$home/codex-statusline
     if [ -x "$install_dir/codex-statusline" ]; then
@@ -48,6 +56,7 @@ if "$uninstall"; then
     printf '%s\n' 'codex-statusline is already uninstalled.'
     exit 0
 fi
+if "$icons_only" && "$activate"; then die '--icons-only cannot be used with --activate'; fi
 ! "$purge" || die '--purge requires --uninstall'
 
 case "$(uname -s)" in
@@ -111,8 +120,10 @@ binary=$temp/codex-statusline
 chmod u+x "$binary"
 version_output=$("$binary" --version) || die 'the downloaded executable did not start'
 [ "$version_output" = "codex-statusline ${tag#v}" ] || die 'downloaded executable version does not match release tag'
-if "$activate"; then
-    "$binary" --install --activate
-else
-    "$binary" --install
-fi
+set -- --install
+if "$icons_only"; then set -- --setup-icons; fi
+if "$activate"; then set -- "$@" --activate; fi
+if "$skip_font"; then set -- "$@" --skip-font; fi
+if "$vscode"; then set -- "$@" --vscode; fi
+if "$cursor"; then set -- "$@" --cursor; fi
+"$binary" "$@"

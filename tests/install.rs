@@ -37,7 +37,9 @@ impl Drop for TestHome {
 
 fn install(home: &Path, activate: bool) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_codex-statusline"));
-    command.env("CODEX_HOME", home).arg("--install");
+    command
+        .env("CODEX_HOME", home)
+        .args(["--install", "--skip-font"]);
     if activate {
         command.arg("--activate");
     }
@@ -253,4 +255,55 @@ fn cleanly_reports_a_locked_windows_executable_during_update() {
     assert_eq!(fs::read(config).unwrap(), previous);
     drop(lock);
     assert!(install(&home.0, false).status.success());
+}
+
+#[test]
+fn icons_only_preserves_settings_and_backs_up_once_without_installing_the_provider() {
+    let home = TestHome::new();
+    let base = if cfg!(target_os = "macos") {
+        home.0.join("Library/Application Support")
+    } else {
+        home.0.join("app data")
+    };
+    let code = base.join("Code/User/settings.json");
+    let cursor = base.join("Cursor/User/settings.json");
+    let backup = code.with_file_name("settings.json.codex-statusline.bak");
+    fs::create_dir_all(code.parent().unwrap()).unwrap();
+    let source = "{\n  // example\n  \"editor.fontFamily\": \"Fira Code\",\n}\n";
+    fs::write(&code, source).unwrap();
+    let setup = || {
+        Command::new(env!("CARGO_BIN_EXE_codex-statusline"))
+            .env("HOME", &home.0)
+            .env("CODEX_HOME", home.0.join("codex"))
+            .env("APPDATA", &base)
+            .env("XDG_CONFIG_HOME", &base)
+            .args(["--setup-icons", "--skip-font", "--vscode", "--cursor"])
+            .output()
+            .unwrap()
+    };
+    let output = setup();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!home.0.join("codex").exists());
+    assert_eq!(fs::read_to_string(&backup).unwrap(), source);
+    let once = fs::read_to_string(&code).unwrap();
+    assert!(once.contains("// example"));
+    assert!(once.contains("Fira Code, 'Symbols Nerd Font Mono'"));
+    assert!(
+        fs::read_to_string(&cursor)
+            .unwrap()
+            .contains("Symbols Nerd Font Mono")
+    );
+    assert!(setup().status.success());
+    assert_eq!(fs::read_to_string(&code).unwrap(), once);
+    assert_eq!(fs::read_to_string(backup).unwrap(), source);
+
+    fs::write(&code, source).unwrap();
+    fs::write(&cursor, "invalid JSON").unwrap();
+    assert!(!setup().status.success());
+    assert_eq!(fs::read_to_string(&code).unwrap(), source);
+    assert_eq!(fs::read_to_string(&cursor).unwrap(), "invalid JSON");
 }

@@ -13,7 +13,7 @@
 - **原生 Codex MCP 集成。** 通过 stdio 使用官方 Custom status line 接口，无需修改 Codex CLI。[官方接口](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **实时和平均 TPS。** 分别显示近期输出速度和按工作时长计算的平均吞吐量。可选 38 个字段，涵盖原生底栏指标、缓存命中率和额度重置时间。
 - **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、三种分隔样式，以及包括 Cometix 双行预设在内的五种其他布局。
-- **本地运行、跨平台。** Provider 无网络请求、遥测、凭据访问或会话日志读取。Windows、macOS、Linux 的 x86_64 和 ARM64 均有预编译支持。
+- **本地运行、跨平台。** Provider 显示底栏时无网络请求、遥测、凭据访问或会话日志读取。Windows、macOS、Linux 的 x86_64 和 ARM64 均有预编译支持。
 
 ## 快速安装
 
@@ -34,6 +34,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -A
 ```
 
 Windows 的执行策略只作用于当前启动的子进程。两种安装器均默认选择最新稳定版本，校验安装包的 SHA-256，并在 `CODEX_HOME`（默认 `~/.codex`）中注册 Provider。省略 `--activate` 或 `-Activate` 可以只注册。激活时会保留明确关闭的实验开关和已有的 Provider 选择。安装结束后会打印可执行文件、Codex 全局配置和 Provider 配置的路径。
+
+### 一键配置终端图标
+
+v0.1.7 起，安装器默认用系统的 `curl` 下载 [Symbols Nerd Font Mono 3.5.1](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1)，校验 SHA-256 后安装到当前用户的字体目录。Windows 会同时注册用户字体。**只配置你选中的应用**，将图标字体追加到原有字体列表，保留主字体、字号和字重。
+
+在上面的安装命令末尾加上需要的选项，可同时选择多个应用。已经安装的用户可以下载最新脚本，直接运行下方的图标配置命令，无需重装插件。
+
+| 应用 | PowerShell | macOS / Linux |
+| --- | --- | --- |
+| VS Code | `-VSCode` | `--vscode` |
+| Cursor | `-Cursor` | `--cursor` |
+| Windows Terminal 1.21+ | `-WindowsTerminal` | — |
+
+```powershell
+pwsh -NoProfile -File .\install-release.ps1 -IconsOnly -VSCode -Cursor -WindowsTerminal
+```
+
+```sh
+sh ./install-release.sh --icons-only --vscode --cursor
+```
+
+- VS Code 和 Cursor 只修改默认用户配置中的 `terminal.integrated.fontFamily`。如果未指定终端字体，会沿用当前的 `editor.fontFamily` 或平台默认值。工作区和具名配置文件中的设置优先级可能更高。
+- Windows Terminal 需先启动一次。安装器更新正式版、预览版和非商店版常规路径下已有的 `settings.json`，保留各配置文件单独指定的字体，其他配置文件继续继承默认字体。
+- 首次改写已有设置时会在旁边保存 `settings.json.codex-statusline.bak`，重复运行不会重复添加字体。**完全退出并重开所选应用**，让它们加载字体。要撤销，请从字体列表中移除 `Symbols Nerd Font Mono`，或在确认没有后续修改时恢复备份。卸载插件会保留字体和应用配置。
+- 远程使用时，在 app-server 主机上加 `-SkipFont` 或 `--skip-font` 跳过字体安装，在显示终端的电脑上运行图标配置命令。已装字体也可用此选项仅更新设置。若下载失败，在能访问 `raw.githubusercontent.com` 后重新运行图标配置命令。
 
 ## 首次使用
 
@@ -130,7 +155,7 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 Cometix 的 5 小时和每周额度显示**已用百分比**，其他布局显示剩余百分比。进度条上半格显示已用额度，下半格显示周期已过时间，重置时间末尾的 `Z` 表示 UTC。图中 5 小时额度已用 13%，时间已过 87%，绿色 `⇣74%` 表示用量进度比时间进度低 74 个百分点。红色 `⇡` 表示用量进度更快。缺少有效的当前周期重置时间时，只绘制用量，隐藏进度差。
 
-Cometix 的标准、紧凑和单色模式都使用同一组 Nerd Font 图标。要获得图中的效果，请从 [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) 安装 `MapleMonoNormal-NF-CN-Medium.ttf`，并在终端中选择 **Maple Mono Normal NF CN Medium**。时钟图标标记 5 小时额度，日历图标标记每周额度。[80 列窗口](screenshots/codex-statusline-cometix-compact.png)可开启 `"cometix_compact": true`。如果快捷键提示占用了第二行，移除 `--no-alt-screen`，使用 Codex 全屏模式。字体和底色由终端设置决定。
+Cometix 的标准、紧凑和单色模式都使用同一组 Nerd Font 图标。[一键配置终端图标](#一键配置终端图标)可保留原字体。截图使用的 [Maple Mono Normal NF CN Medium](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) 可按需安装。时钟图标标记 5 小时额度，日历图标标记每周额度。[80 列窗口](screenshots/codex-statusline-cometix-compact.png)可开启 `"cometix_compact": true`。如果快捷键提示占用了第二行，移除 `--no-alt-screen`，使用 Codex 全屏模式。字体和底色由终端设置决定。
 
 ## 可用字段
 

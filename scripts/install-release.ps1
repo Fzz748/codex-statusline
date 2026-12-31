@@ -1,13 +1,18 @@
 param(
     [string]$Version,
     [switch]$Activate,
+    [switch]$IconsOnly,
+    [switch]$SkipFont,
+    [switch]$VSCode,
+    [switch]$Cursor,
+    [switch]$WindowsTerminal,
     [switch]$Uninstall,
     [switch]$Purge
 )
 $ErrorActionPreference = 'Stop'
 
 if ($Uninstall) {
-    if ($Version -or $Activate) { throw '-Uninstall accepts only -Purge' }
+    if ($Version -or $Activate -or $IconsOnly -or $SkipFont -or $VSCode -or $Cursor -or $WindowsTerminal) { throw '-Uninstall accepts only -Purge' }
     $codexHome = $env:CODEX_HOME
     if (-not $codexHome) { $codexHome = Join-Path $env:USERPROFILE '.codex' }
     $installDir = Join-Path $codexHome 'codex-statusline'
@@ -41,6 +46,7 @@ if ($Uninstall) {
     return
 }
 if ($Purge) { throw '-Purge requires -Uninstall' }
+if ($IconsOnly -and $Activate) { throw '-IconsOnly cannot be used with -Activate' }
 
 try {
     $cpu = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
@@ -98,9 +104,14 @@ try {
         throw 'Downloaded executable version does not match the release tag.'
     }
     $options = @('--install')
+    if ($IconsOnly) { $options = @('--setup-icons') }
     if ($Activate) { $options += '--activate' }
+    if ($SkipFont) { $options += '--skip-font' }
+    if ($VSCode) { $options += '--vscode' }
+    if ($Cursor) { $options += '--cursor' }
+    if ($WindowsTerminal) { $options += '--windows-terminal' }
     & $binary @options
-    if ($LASTEXITCODE -ne 0) { throw 'Could not install codex-statusline.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Codex Statusline setup failed. See the error above.' }
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }

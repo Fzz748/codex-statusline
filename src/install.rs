@@ -1,3 +1,6 @@
+mod font;
+mod terminal;
+
 use crate::codex_home;
 use crate::mcp::{NAME, TOOL};
 use std::env;
@@ -20,7 +23,49 @@ const TERMINAL_ENV_VARS: &[&str] = &[
     "NO_COLOR",
 ];
 
-pub fn run(activate: bool) -> Result<()> {
+pub fn run(args: impl Iterator<Item = std::ffi::OsString>, icons_only: bool) -> Result<()> {
+    let mut activate = false;
+    let mut skip_font = false;
+    let mut targets = Vec::new();
+    for arg in args {
+        match arg.to_str() {
+            Some("--activate") if !icons_only => activate = true,
+            Some("--skip-font") => skip_font = true,
+            Some("--vscode") => targets.push(terminal::App::VsCode),
+            Some("--cursor") => targets.push(terminal::App::Cursor),
+            Some("--windows-terminal") if cfg!(windows) => {
+                targets.push(terminal::App::WindowsTerminal)
+            }
+            _ => {
+                return Err(format!(
+                    "invalid installation option {} (see --help)",
+                    arg.to_string_lossy()
+                )
+                .into());
+            }
+        }
+    }
+    if icons_only && skip_font && targets.is_empty() {
+        return Err("select a terminal when using --setup-icons with --skip-font".into());
+    }
+    if !icons_only {
+        install_provider(activate)?;
+    }
+    if !skip_font && let Err(error) = font::install() {
+        if icons_only || !targets.is_empty() {
+            return Err(format!("font setup failed: {error}").into());
+        }
+        eprintln!("Warning: {error}. Retry with codex-statusline --setup-icons.");
+        return Ok(());
+    }
+    terminal::configure(&targets)?;
+    if !skip_font || !targets.is_empty() {
+        println!("Restart your terminal or editor to reload fonts.");
+    }
+    Ok(())
+}
+
+fn install_provider(activate: bool) -> Result<()> {
     let codex_home = codex_home(None)?;
     fs::create_dir_all(&codex_home)?;
     let codex_home = fs::canonicalize(codex_home)?;
