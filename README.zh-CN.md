@@ -84,7 +84,6 @@ Cometix 布局在省略 `fields` 时使用双行预设。其他布局下，如�
 | --- | --- |
 | `fields` | 可选，显式指定完整字段列表及显示顺序。[可用字段](#可用字段) · [完整配置示例](config.full.example.json) |
 | `layout` | `powerline`（默认）、`cometix`、`strip`、`row`、`column` 或 `plain`。 |
-| `cometix_icons` | 默认使用 Nerd Font 图标。设为 `false` 可切换到普通 Unicode 符号。 |
 | `cometix_compact` | 默认关闭。设为 `true` 可缩短标签，省略附带的窗口容量、上下文 token 数和重置时间。 |
 | `theme` | Powerline 配色可选 `twilight`（默认）或 `classic`。 |
 | `powerline_style` | `slant`（默认斜切）、`angled`（箭头）或 `flat`（平接）。旧配置里的 `rounded` 会回退到 `slant`。 |
@@ -131,7 +130,7 @@ Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明
 
 Cometix 的 5 小时和每周额度显示**已用百分比**，其他布局显示剩余百分比。进度条上半格显示已用额度，下半格显示周期已过时间，重置时间末尾的 `Z` 表示 UTC。图中 5 小时额度已用 13%，时间已过 87%，绿色 `⇣74%` 表示用量进度比时间进度低 74 个百分点。红色 `⇡` 表示用量进度更快。缺少有效的当前周期重置时间时，只绘制用量，隐藏进度差。
 
-要获得图中的效果，请从 [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) 安装 `MapleMonoNormal-NF-CN-Medium.ttf`，并在终端中选择 **Maple Mono Normal NF CN Medium**。时钟图标标记 5 小时额度，日历图标标记每周额度。[80 列窗口](screenshots/codex-statusline-cometix-compact.png)可开启 `"cometix_compact": true`。如果快捷键提示占用了第二行，移除 `--no-alt-screen`，使用 Codex 全屏模式。字体和底色由终端设置决定。
+Cometix 的标准、紧凑和单色模式都使用同一组 Nerd Font 图标。要获得图中的效果，请从 [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) 安装 `MapleMonoNormal-NF-CN-Medium.ttf`，并在终端中选择 **Maple Mono Normal NF CN Medium**。时钟图标标记 5 小时额度，日历图标标记每周额度。[80 列窗口](screenshots/codex-statusline-cometix-compact.png)可开启 `"cometix_compact": true`。如果快捷键提示占用了第二行，移除 `--no-alt-screen`，使用 Codex 全屏模式。字体和底色由终端设置决定。
 
 ## 可用字段
 

@@ -84,7 +84,6 @@ To keep the four-field footer shown in the screenshot, set `"fields": ["model", 
 | --- | --- |
 | `fields` | Optional override for the complete list and its display order. [Available fields](#available-fields) · [Full example](config.full.example.json) |
 | `layout` | `powerline` (default), `cometix`, `strip`, `row`, `column`, or `plain`. |
-| `cometix_icons` | Use Nerd Font icons (default `true`). Set to `false` for standard Unicode symbols. |
 | `cometix_compact` | Shorten labels and omit extra window sizes, token counts and reset times in Cometix (default `false`). |
 | `theme` | Powerline palette. Choose `twilight` (default) or `classic`. |
 | `powerline_style` | `slant` (default), `angled` (arrows), or `flat` (no separator glyphs). Older `rounded` settings fall back to `slant`. |
@@ -131,7 +130,7 @@ Set `"layout": "cometix"` in the provider's `config.json` and restart Codex. Omi
 
 Cometix shows **percent used** for the 5-hour and weekly limits. Other layouts show percent remaining. The upper half of each bar tracks usage, the lower half tracks elapsed time, and `Z` marks a UTC reset time. For example, 13% used after 87% of the window gives `⇣74%`, 74 percentage points below pace. Red `⇡` means usage is ahead of time. Without a current reset deadline, the bar shows only usage and omits the difference.
 
-To match the screenshot, install `MapleMonoNormal-NF-CN-Medium.ttf` from [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) and select **Maple Mono Normal NF CN Medium** in your terminal. The clock marks the 5-hour window and the calendar marks the weekly window. For [80 columns](screenshots/codex-statusline-cometix-compact.png), try `"cometix_compact": true`. If a shortcut hint clips the second line, run Codex in fullscreen without `--no-alt-screen`. The terminal controls the font and background.
+Cometix uses the same Nerd Font icons in standard, compact and monochrome modes. To match the screenshot, install `MapleMonoNormal-NF-CN-Medium.ttf` from [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) and select **Maple Mono Normal NF CN Medium** in your terminal. The clock marks the 5-hour window and the calendar marks the weekly window. For [80 columns](screenshots/codex-statusline-cometix-compact.png), try `"cometix_compact": true`. If a shortcut hint clips the second line, run Codex in fullscreen without `--no-alt-screen`. The terminal controls the font and background.
 
 ## Available fields
 
