@@ -175,7 +175,10 @@ impl<'a> Snapshot<'a> {
     pub fn cache_hit_rate(&self) -> Option<f64> {
         let total = self.input_tokens()?;
         let cached = self.cache_read_input_tokens()?;
-        (total > 0 && cached <= total).then(|| 100.0 * cached as f64 / total as f64)
+        if total == 0 || cached > total {
+            return None;
+        }
+        Some(100.0 * cached as f64 / total as f64)
     }
 
     pub fn output_tokens(&self) -> Option<u64> {
@@ -202,9 +205,8 @@ impl<'a> Snapshot<'a> {
     pub fn context_used(&self) -> Option<f64> {
         let context = &self.thread["usage"]["context"];
         let used = context["used_percentage"].as_f64().or_else(|| {
-            let window = self.context_window_size()?;
-            let tokens = self.context_tokens()?;
-            (window > 0).then(|| 100.0 * tokens as f64 / window as f64)
+            let window = self.context_window_size().filter(|size| *size > 0)?;
+            Some(100.0 * self.context_tokens()? as f64 / window as f64)
         })?;
         Some(used.clamp(0.0, 100.0))
     }
