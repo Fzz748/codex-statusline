@@ -36,16 +36,23 @@ impl<'a> Snapshot<'a> {
 
     pub fn model_with_reasoning(&self) -> Option<String> {
         let mut label = self.model_name()?.to_owned();
+        for part in self.model_details() {
+            label.push(' ');
+            label.push_str(&part);
+        }
+        Some(label)
+    }
+
+    pub fn model_details(&self) -> impl Iterator<Item = String> {
         let reasoning = self
             .reasoning()
             .map(|effort| if effort == "none" { "default" } else { effort });
         let tier = nonempty(&self.thread["model"]["service_tier_display_name"])
             .or_else(|| self.service_tier().filter(|tier| *tier != "Standard"));
-        for part in [reasoning, tier].into_iter().flatten() {
-            label.push(' ');
-            label.push_str(&part.to_lowercase());
-        }
-        Some(label)
+        [reasoning, tier]
+            .into_iter()
+            .flatten()
+            .map(str::to_lowercase)
     }
 
     pub fn service_tier(&self) -> Option<&'a str> {
@@ -74,6 +81,27 @@ impl<'a> Snapshot<'a> {
 
     pub fn cli_version(&self) -> Option<&'a str> {
         nonempty(&self.app["cli_version"])
+    }
+
+    pub fn supports_columns(&self) -> bool {
+        // The col element shipped before versioned UI extensions.
+        self.app["ui_extensions_version"]
+            .as_u64()
+            .is_some_and(|v| v >= 1)
+            || self.cli_version().is_some_and(|version| {
+                let version = version.trim_start_matches('v');
+                if let Some(alpha) = version.strip_prefix("0.174.0-alpha.") {
+                    return alpha
+                        .split('.')
+                        .next()
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .is_some_and(|n| n >= 5);
+                }
+                let mut parts = version.split('.');
+                let major = parts.next().and_then(|n| n.parse::<u32>().ok());
+                let minor = parts.next().and_then(|n| n.parse::<u32>().ok());
+                matches!((major, minor), (Some(1..), _) | (Some(0), Some(174..)))
+            })
     }
 
     pub fn profile(&self) -> Option<&'a str> {
@@ -167,11 +195,15 @@ impl<'a> Snapshot<'a> {
         self.thread["usage"]["context"]["context_window_size"].as_u64()
     }
 
+    pub fn context_tokens(&self) -> Option<u64> {
+        self.thread["usage"]["context"]["used_tokens"].as_u64()
+    }
+
     pub fn context_used(&self) -> Option<f64> {
         let context = &self.thread["usage"]["context"];
         let used = context["used_percentage"].as_f64().or_else(|| {
             let window = self.context_window_size()?;
-            let tokens = context["used_tokens"].as_u64()?;
+            let tokens = self.context_tokens()?;
             (window > 0).then(|| 100.0 * tokens as f64 / window as f64)
         })?;
         Some(used.clamp(0.0, 100.0))
@@ -196,11 +228,15 @@ impl<'a> Snapshot<'a> {
     }
 
     pub fn limit_remaining(&self, period: Period) -> Option<f64> {
+        self.limit_used(period).map(remaining)
+    }
+
+    pub fn limit_used(&self, period: Period) -> Option<f64> {
         let (mut exact, conventional) = self.limit_windows(period)?;
         exact
             .find_map(|window| window["used_percent"].as_f64())
             .or_else(|| conventional?["used_percent"].as_f64())
-            .map(remaining)
+            .map(|percent| percent.clamp(0.0, 100.0))
     }
 
     pub fn limit_reset(&self, period: Period) -> Option<ResetTime> {
@@ -225,10 +261,11 @@ impl<'a> Snapshot<'a> {
         })?;
         let primary = &limits["primary_limit"];
         let secondary = &limits["secondary_limit"];
-        let (minutes, conventional) = match period {
-            Period::FiveHour => (300, primary),
-            Period::Weekly => (10080, secondary),
+        let conventional = match period {
+            Period::FiveHour => primary,
+            Period::Weekly => secondary,
         };
+        let minutes = period.minutes();
         let exact = [primary, secondary]
             .into_iter()
             .filter(move |window| window["window_minutes"].as_u64() == Some(minutes));
@@ -241,9 +278,19 @@ impl<'a> Snapshot<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum Period {
     FiveHour,
     Weekly,
+}
+
+impl Period {
+    pub fn minutes(self) -> u64 {
+        match self {
+            Self::FiveHour => 300,
+            Self::Weekly => 10_080,
+        }
+    }
 }
 
 fn nonempty(value: &Value) -> Option<&str> {

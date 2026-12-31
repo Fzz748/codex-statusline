@@ -1,3 +1,4 @@
+mod cometix;
 mod native;
 mod terminal;
 
@@ -63,6 +64,7 @@ enum Field {
 enum Layout {
     #[default]
     Powerline,
+    Cometix,
     Strip,
     Row,
     Column,
@@ -218,6 +220,8 @@ pub struct Config {
     theme: Theme,
     powerline_style: PowerlineStyle,
     powerline_glyphs: bool,
+    cometix_icons: bool,
+    cometix_compact: bool,
     #[serde(skip)]
     checkout: OnceLock<Option<git::CheckoutCache>>,
     #[serde(skip)]
@@ -251,6 +255,8 @@ impl Default for Config {
             theme: Theme::default(),
             powerline_style: PowerlineStyle::default(),
             powerline_glyphs: true,
+            cometix_icons: true,
+            cometix_compact: false,
             checkout: OnceLock::new(),
             branch_changes: OnceLock::new(),
         }
@@ -285,6 +291,9 @@ impl Config {
     }
 
     fn render_at(&self, snapshot: Snapshot<'_>, rates: Rates, now: u64) -> Value {
+        if matches!(self.layout, Layout::Cometix) {
+            return self.render_cometix(&snapshot, &rates, now);
+        }
         let fields = self.fields.as_deref().unwrap_or(DEFAULT_FIELDS);
         let tree = self.render_fields(fields, &snapshot, &rates, now);
         if let Some(unique) = &self.unique_native_fields {

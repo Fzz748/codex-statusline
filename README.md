@@ -12,7 +12,7 @@ A Powerline footer for Codex CLI. By default it displays your supported native s
 
 - **Native Codex MCP integration.** Uses the official Custom status line interface over stdio and runs with an unmodified Codex CLI. [Official interface](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **Live and average TPS.** See the recent output rate and the activity-weighted average separately. Choose from 38 fields, including native footer metrics, cache hit rate, and quota reset times.
-- **Customizable layouts and Git worktree support.** Two Powerline themes, three separator styles, and four other layouts.
+- **Customizable layouts and Git worktree support.** Two Powerline themes, three separator styles, and five other layouts, including the two-line Cometix preset.
 - **Local and cross-platform.** The provider has no network requests, telemetry, credential access, or session-log reads. Prebuilt packages cover Windows, macOS, and Linux on x86_64 and ARM64.
 
 ## Quick install
@@ -47,7 +47,7 @@ Only one footer provider is displayed at a time. To switch back without uninstal
 
 The MCP server answers discovery requests while its display configuration loads. On a slow disk the first footer can be empty. Codex picks up the configured fields on a later refresh.
 
-If the provider's `config.json` is absent or omits `fields`, the provider reads `[tui].status_line` once at startup from `config.toml` in the app-server host’s Codex home. It keeps supported fields in order and places `tps` at the end exactly once. Repeated native fields are shown unless they would push the footer over Codex’s rendering limits. Restart Codex to pick up edits to the native list. To customize the style while inheriting that list, copy the [base example](config.example.json) to **`config.json` next to the installed executable**.
+Cometix uses its own preset when `fields` is omitted. For other layouts, if the provider's `config.json` is absent or omits `fields`, the provider reads `[tui].status_line` once at startup from `config.toml` in the app-server host’s Codex home. It keeps supported fields in order and places `tps` at the end exactly once. Repeated native fields are shown unless they would push the footer over Codex’s rendering limits. Restart Codex to pick up edits to the native list. To customize the style while inheriting that list, copy the [base example](config.example.json) to **`config.json` next to the installed executable**.
 
 The provider uses `CODEX_HOME` when set. If the stdio MCP environment omits it, the installed executable finds the Codex home from its location under `<Codex home>/codex-statusline/`. A standalone binary run from another directory falls back to `~/.codex` (`%USERPROFILE%\.codex` on Windows).
 
@@ -83,7 +83,9 @@ To keep the four-field footer shown in the screenshot, set `"fields": ["model", 
 | Key | What it changes |
 | --- | --- |
 | `fields` | Optional override for the complete list and its display order. [Available fields](#available-fields) · [Full example](config.full.example.json) |
-| `layout` | `powerline` (default), `strip`, `row`, `column`, or `plain`. |
+| `layout` | `powerline` (default), `cometix`, `strip`, `row`, `column`, or `plain`. |
+| `cometix_icons` | Use Nerd Font icons (default `true`). Set to `false` for standard Unicode symbols. |
+| `cometix_compact` | Shorten labels and omit extra window sizes, token counts and reset times in Cometix (default `false`). |
 | `theme` | Powerline palette. Choose `twilight` (default) or `classic`. |
 | `powerline_style` | `slant` (default), `angled` (arrows), or `flat` (no separator glyphs). Older `rounded` settings fall back to `slant`. |
 | `powerline_glyphs` | Toggle special separator glyphs. Use a Powerline-compatible or Nerd Font in **your terminal** if they appear as boxes. |
@@ -120,6 +122,16 @@ To keep your terminal background and color only the text, use a row layout. This
 | | | [Column](screenshots/codex-statusline-column.png) · [Plain](screenshots/codex-statusline-plain.png) |
 
 Codex’s single-line footer can clip multi-line layouts such as `column`. See the [recording instructions](screenshots/README.md) to reproduce the gallery and record a real inference session.
+
+### Cometix
+
+![Cometix running in Codex with sample usage and reset times](screenshots/codex-statusline-cometix.png)
+
+Set `"layout": "cometix"` in the provider's `config.json` and restart Codex. Omit `fields` for the [two-line preset](config.cometix.example.json). The first line shows the model, context window, effort, project or directory, Git branch, context occupancy and cache hit rate. The second shows output speed and both usage limits. An explicit `fields` list keeps TPS, average TPS, limits and resets on the second line and other fields on the first.
+
+Cometix shows **percent used** for the 5-hour and weekly limits. Other layouts show percent remaining. The upper half of each bar tracks usage, the lower half tracks elapsed time, and `Z` marks a UTC reset time. For example, 13% used after 87% of the window gives `⇣74%`, 74 percentage points below pace. Red `⇡` means usage is ahead of time. Without a current reset deadline, the bar shows only usage and omits the difference.
+
+To match the screenshot, install `MapleMonoNormal-NF-CN-Medium.ttf` from [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) and select **Maple Mono Normal NF CN Medium** in your terminal. The clock marks the 5-hour window and the calendar marks the weekly window. For [80 columns](screenshots/codex-statusline-cometix-compact.png), try `"cometix_compact": true`. If a shortcut hint clips the second line, run Codex in fullscreen without `--no-alt-screen`. The terminal controls the font and background.
 
 ## Available fields
 
@@ -242,6 +254,7 @@ On Windows, run `pwsh -NoProfile -File tests/install-release.ps1` after the rele
 ## Related work
 
 - [Codex Custom status line](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md): the official interface this provider uses.
+- [CCometixLine](https://github.com/Haleclipse/CCometixLine) inspired the Cometix colors and dual progress bars.
 - [ccstatusline](https://github.com/sirmalloc/ccstatusline): inspiration for the Powerline layout.
 
 ## 社区

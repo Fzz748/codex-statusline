@@ -6,7 +6,8 @@ use toml_edit::Document;
 
 impl Config {
     pub(crate) fn inherit_native_fields(&mut self) {
-        if self.fields.is_some() {
+        // Cometix has its own two-line preset when no fields were selected.
+        if self.fields.is_some() || matches!(self.layout, super::Layout::Cometix) {
             return;
         }
         match read_status_line() {

@@ -12,7 +12,7 @@
 
 - **原生 Codex MCP 集成。** 通过 stdio 使用官方 Custom status line 接口，无需修改 Codex CLI。[官方接口](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **实时和平均 TPS。** 分别显示近期输出速度和按工作时长计算的平均吞吐量。可选 38 个字段，涵盖原生底栏指标、缓存命中率和额度重置时间。
-- **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、三种分隔样式，以及四种其他布局。
+- **可定制布局与 Git worktree 支持。** 两种 Powerline 配色、三种分隔样式，以及包括 Cometix 双行预设在内的五种其他布局。
 - **本地运行、跨平台。** Provider 无网络请求、遥测、凭据访问或会话日志读取。Windows、macOS、Linux 的 x86_64 和 ARM64 均有预编译支持。
 
 ## 快速安装
@@ -47,7 +47,7 @@ Windows 的执行策略只作用于当前启动的子进程。两种安装器均
 
 插件在后台加载显示配置，期间可以响应 Codex 的发现请求。磁盘较慢时，第一次读取的底栏可能为空，配置就绪后会在后续刷新时显示。
 
-如果没有插件的 `config.json`，或其中省略了 `fields`，插件会在启动时从 app-server 主机的 Codex 主目录读取一次 `config.toml` 中的 `[tui].status_line`。它按原顺序显示受支持的字段，在末尾加上一次 `tps`。重复字段会按原顺序显示，超出 Codex 渲染上限时会合并重复项。修改原生字段后，重启 Codex 即可生效。要调整样式并继续跟随原生字段，可以把[基础配置示例](config.example.json)复制到**已安装的可执行文件旁边**，命名为 `config.json`。
+Cometix 布局在省略 `fields` 时使用双行预设。其他布局下，如果没有插件的 `config.json`，或其中省略了 `fields`，插件会在启动时从 app-server 主机的 Codex 主目录读取一次 `config.toml` 中的 `[tui].status_line`。它按原顺序显示受支持的字段，在末尾加上一次 `tps`。重复字段会按原顺序显示，超出 Codex 渲染上限时会合并重复项。修改原生字段后，重启 Codex 即可生效。要调整样式并继续跟随原生字段，可以把[基础配置示例](config.example.json)复制到**已安装的可执行文件旁边**，命名为 `config.json`。
 
 插件优先使用 `CODEX_HOME` 指定的主目录。如果 stdio MCP 进程没有收到这个环境变量，安装器放在 `<Codex 主目录>/codex-statusline/` 下的可执行文件会通过安装位置找到主目录。从其他位置手动运行的独立程序回退到 `~/.codex`（Windows 为 `%USERPROFILE%\.codex`）。
 
@@ -83,7 +83,9 @@ Windows 的执行策略只作用于当前启动的子进程。两种安装器均
 | 配置项 | 作用 |
 | --- | --- |
 | `fields` | 可选，显式指定完整字段列表及显示顺序。[可用字段](#可用字段) · [完整配置示例](config.full.example.json) |
-| `layout` | `powerline`（默认）、`strip`、`row`、`column` 或 `plain`。 |
+| `layout` | `powerline`（默认）、`cometix`、`strip`、`row`、`column` 或 `plain`。 |
+| `cometix_icons` | 默认使用 Nerd Font 图标。设为 `false` 可切换到普通 Unicode 符号。 |
+| `cometix_compact` | 默认关闭。设为 `true` 可缩短标签，省略附带的窗口容量、上下文 token 数和重置时间。 |
 | `theme` | Powerline 配色可选 `twilight`（默认）或 `classic`。 |
 | `powerline_style` | `slant`（默认斜切）、`angled`（箭头）或 `flat`（平接）。旧配置里的 `rounded` 会回退到 `slant`。 |
 | `powerline_glyphs` | 切换专用分隔字形。如果显示成方框，把**终端字体**改为兼容 Powerline 的字体或 Nerd Font。 |
@@ -120,6 +122,16 @@ Windows 的执行策略只作用于当前启动的子进程。两种安装器均
 | | | [竖排 Column](screenshots/codex-statusline-column.png) · [纯文本 Plain](screenshots/codex-statusline-plain.png) |
 
 Codex 的单行底栏可能截断 `column` 等多行布局。参阅[录制说明](screenshots/README.md)，可重录样式图，也可以自行录制使用真实推理数据的演示。
+
+### Cometix 双行布局
+
+![Codex 中运行的 Cometix 布局，额度和速度来自测试快照](screenshots/codex-statusline-cometix.png)
+
+在插件的 `config.json` 中设置 `"layout": "cometix"` 并重启 Codex。省略 `fields` 即可使用[双行预设](config.cometix.example.json)。首行显示模型、上下文容量、推理强度、项目或目录、Git 分支、上下文占用和缓存命中率。第二行显示输出速度和两组额度。手动指定 `fields` 时，TPS、平均 TPS、额度与重置时间排在第二行，其他字段排在首行，各行保留配置顺序。
+
+Cometix 的 5 小时和每周额度显示**已用百分比**，其他布局显示剩余百分比。进度条上半格显示已用额度，下半格显示周期已过时间，重置时间末尾的 `Z` 表示 UTC。图中 5 小时额度已用 13%，时间已过 87%，绿色 `⇣74%` 表示用量进度比时间进度低 74 个百分点。红色 `⇡` 表示用量进度更快。缺少有效的当前周期重置时间时，只绘制用量，隐藏进度差。
+
+要获得图中的效果，请从 [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) 安装 `MapleMonoNormal-NF-CN-Medium.ttf`，并在终端中选择 **Maple Mono Normal NF CN Medium**。时钟图标标记 5 小时额度，日历图标标记每周额度。[80 列窗口](screenshots/codex-statusline-cometix-compact.png)可开启 `"cometix_compact": true`。如果快捷键提示占用了第二行，移除 `--no-alt-screen`，使用 Codex 全屏模式。字体和底色由终端设置决定。
 
 ## 可用字段
 
@@ -242,6 +254,7 @@ Windows 上完成 Release 构建后，运行 `pwsh -NoProfile -File tests/instal
 ## 相关项目
 
 - [Codex Custom status line](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)：本插件使用的官方接口。
+- [CCometixLine](https://github.com/Haleclipse/CCometixLine) 提供了 Cometix 配色和双层进度条的设计参考。
 - [ccstatusline](https://github.com/sirmalloc/ccstatusline)：Powerline 样式的灵感来源。
 
 ## 许可证

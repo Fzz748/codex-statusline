@@ -756,3 +756,44 @@ fn invalid_native_configuration_falls_back_without_echoing_values() {
         assert_eq!(fs::read(&native).unwrap(), contents.as_bytes());
     }
 }
+
+#[test]
+fn cometix_preset_survives_native_selection_and_uses_supported_rows_on_older_clients() {
+    let home = McpHome::new();
+    fs::write(home.root.join("config.toml"), "[tui]\nstatus_line = []\n").unwrap();
+    fs::write(
+        home.binary.with_file_name("config.json"),
+        r#"{"layout":"cometix"}"#,
+    )
+    .unwrap();
+    let apps = [
+        json!({"cli_version":"0.171.0"}),
+        json!({"cli_version":"0.174.0-alpha.4"}),
+        json!({"cli_version":"0.174.0"}),
+        json!({"ui_extensions_version":1}),
+    ];
+    let input = apps.into_iter().enumerate().map(|(id, app)| {
+        read(
+            id as u64,
+            json!({"app":app, "thread":{"model":{"display_name":"Model"}}}),
+        )
+        .to_string()
+    });
+    let (replies, warnings) = exchange_in_home(input, None, &home);
+    assert!(warnings.is_empty());
+    assert_eq!(replies.len(), 4);
+    for (i, reply) in replies.iter().enumerate() {
+        let tree = footer(reply);
+        if i < 2 {
+            assert_supported_ui(&tree);
+            assert_eq!(tree["type"], "row");
+            assert_eq!(tree["props"]["wrap"], "wrap");
+        } else {
+            assert_eq!(tree["type"], "col");
+        }
+        let rows = tree["children"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].to_string().contains("Model"));
+        assert!(rows[1].to_string().contains("tok/s"));
+    }
+}
