@@ -52,6 +52,8 @@ case "$1" in
         mkdir -p "$dir"
         cp "$0" "$dir/codex-statusline"
         printf '%s\n' "$*" >> "$MOCK_ROOT/installs" ;;
+    --setup-icons)
+        printf '%s\n' "$*" >> "$MOCK_ROOT/icons" ;;
     --uninstall)
         dir=$CODEX_HOME/codex-statusline
         rm -f -- "$dir/codex-statusline"
@@ -77,6 +79,12 @@ pack
 run --activate
 grep -Fx 'https://github.com/Fzz748/codex-statusline/releases/latest' "$test_tmp/requests"
 grep -Fx -- '--install --activate' "$test_tmp/installs"
+run --activate --cursor --skip-font --vscode
+grep -Fx -- '--install --activate --skip-font --vscode --cursor' "$test_tmp/installs"
+run --icons-only --vscode --cursor
+grep -Fx -- '--setup-icons --vscode --cursor' "$test_tmp/icons"
+if run --icons-only --activate; then exit 1; fi
+if run --uninstall --cursor; then exit 1; fi
 settings=$CODEX_HOME/codex-statusline/config.json
 echo 'user settings' > "$settings"
 

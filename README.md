@@ -13,7 +13,7 @@ A Powerline footer for Codex CLI. By default it displays your supported native s
 - **Native Codex MCP integration.** Uses the official Custom status line interface over stdio and runs with an unmodified Codex CLI. [Official interface](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md)
 - **Live and average TPS.** See the recent output rate and the activity-weighted average separately. Choose from 38 fields, including native footer metrics, cache hit rate, and quota reset times.
 - **Customizable layouts and Git worktree support.** Two Powerline themes, three separator styles, and five other layouts, including the two-line Cometix preset.
-- **Local and cross-platform.** The provider has no network requests, telemetry, credential access, or session-log reads. Prebuilt packages cover Windows, macOS, and Linux on x86_64 and ARM64.
+- **Local and cross-platform.** The running footer makes no network requests, sends no telemetry and reads no credentials or session logs. Prebuilt packages cover Windows, macOS, and Linux on x86_64 and ARM64.
 
 ## Quick install
 
@@ -34,6 +34,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-release.ps1 -A
 ```
 
 The Windows execution policy applies only to the child process. Both installers select the latest stable release by default, verify the archive’s SHA-256, and register the provider in `CODEX_HOME` (default `~/.codex`). To register it without selecting it, omit `--activate` or `-Activate`. Activation respects an explicitly disabled feature and any existing provider choice. The printed paths identify the executable, global Codex configuration, and provider settings.
+
+### Terminal icon setup
+
+Starting with v0.1.7, the installer uses the system `curl` to download [Symbols Nerd Font Mono 3.5.1](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1), verifies its SHA-256 and installs it for the current user. Windows also registers the font in the user registry. **Only selected apps get a settings change.** The installer appends the icon font after the current fonts, preserving the primary font, size and weight.
+
+Add any combination of these options to the install command above. For an existing installation, download the latest script and use the commands below to set up icons without reinstalling the provider.
+
+| Application | PowerShell | macOS / Linux |
+| --- | --- | --- |
+| VS Code | `-VSCode` | `--vscode` |
+| Cursor | `-Cursor` | `--cursor` |
+| Windows Terminal 1.21+ | `-WindowsTerminal` | — |
+
+```powershell
+pwsh -NoProfile -File .\install-release.ps1 -IconsOnly -VSCode -Cursor -WindowsTerminal
+```
+
+```sh
+sh ./install-release.sh --icons-only --vscode --cursor
+```
+
+- VS Code and Cursor change only `terminal.integrated.fontFamily` in the default user settings. If unset, the installer starts with the current `editor.fontFamily` or platform default. Workspace settings and named profiles may override user settings.
+- Launch Windows Terminal at least once. Setup updates existing settings in the standard stable, preview and unpackaged locations. Profiles with their own font keep it. Other profiles continue to inherit the default.
+- Setup saves the first original file as `settings.json.codex-statusline.bak` beside it. Rerunning setup avoids duplicate entries. **Quit and reopen the selected apps** to load the font. To undo, remove `Symbols Nerd Font Mono` from the font lists or restore the backup if you have made no later changes. Uninstalling the provider leaves the font and app settings in place.
+- For remote sessions, pass `-SkipFont` or `--skip-font` on the app-server host and run icon setup on the computer displaying the terminal. You can also skip font installation if you already have the font. If the download fails, rerun icon setup when `raw.githubusercontent.com` is reachable.
 
 ## First run
 
@@ -130,7 +155,7 @@ Set `"layout": "cometix"` in the provider's `config.json` and restart Codex. Omi
 
 Cometix shows **percent used** for the 5-hour and weekly limits. Other layouts show percent remaining. The upper half of each bar tracks usage, the lower half tracks elapsed time, and `Z` marks a UTC reset time. For example, 13% used after 87% of the window gives `⇣74%`, 74 percentage points below pace. Red `⇡` means usage is ahead of time. Without a current reset deadline, the bar shows only usage and omits the difference.
 
-Cometix uses the same Nerd Font icons in standard, compact and monochrome modes. To match the screenshot, install `MapleMonoNormal-NF-CN-Medium.ttf` from [Maple Mono Normal NF CN v8.0](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip) and select **Maple Mono Normal NF CN Medium** in your terminal. The clock marks the 5-hour window and the calendar marks the weekly window. For [80 columns](screenshots/codex-statusline-cometix-compact.png), try `"cometix_compact": true`. If a shortcut hint clips the second line, run Codex in fullscreen without `--no-alt-screen`. The terminal controls the font and background.
+Cometix uses the same Nerd Font icons in standard, compact and monochrome modes. Use [terminal icon setup](#terminal-icon-setup) to keep your current font. The screenshot uses the optional [Maple Mono Normal NF CN Medium](https://github.com/subframe7536/maple-font/releases/download/v8.0/MapleMonoNormal-NF-CN.zip). The clock marks the 5-hour window and the calendar marks the weekly window. For [80 columns](screenshots/codex-statusline-cometix-compact.png), try `"cometix_compact": true`. If a shortcut hint clips the second line, run Codex in fullscreen without `--no-alt-screen`. The terminal controls the font and background.
 
 ## Available fields
 

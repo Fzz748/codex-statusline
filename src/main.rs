@@ -31,17 +31,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("--version") => println!("codex-statusline {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "codex-statusline [--config PATH]\ncodex-statusline --install [--activate]\ncodex-statusline --uninstall [--purge]"
+                "codex-statusline [--config PATH]
+codex-statusline --install [--activate] [icon options]
+codex-statusline --setup-icons [icon options]
+codex-statusline --uninstall [--purge]
+
+Installation includes Symbols Nerd Font Mono unless you pass --skip-font.
+Append it as a fallback with --vscode, --cursor or --windows-terminal (Windows Terminal 1.21+)."
             )
         }
-        Some("--install") => {
-            let activate = match args.next() {
-                None => false,
-                Some(flag) if flag == "--activate" && args.next().is_none() => true,
-                _ => return Err("usage: codex-statusline --install [--activate]".into()),
-            };
-            install::run(activate)?;
-        }
+        Some("--install") => install::run(args, false)?,
+        Some("--setup-icons") => install::run(args, true)?,
         Some("--uninstall") => {
             let purge = match args.next() {
                 None => false,
