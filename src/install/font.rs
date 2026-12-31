@@ -19,7 +19,7 @@ pub(super) fn directory(name: &str) -> Result<PathBuf> {
 
 fn destination() -> Result<PathBuf> {
     if cfg!(windows) {
-        Ok(directory("LOCALAPPDATA")?.join("Microsoft/Windows/Fonts"))
+        Ok(directory("LOCALAPPDATA")?.join(r"Microsoft\Windows\Fonts"))
     } else if cfg!(target_os = "macos") {
         Ok(directory("HOME")?.join("Library/Fonts"))
     } else {

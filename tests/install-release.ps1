@@ -119,7 +119,7 @@ try {
             $face = 'Symbols Nerd Font Mono (TrueType)'
             $file = Get-ItemPropertyValue -Path $key -Name $face -ErrorAction SilentlyContinue
             if ($file) {
-                if (-not (Test-Path -LiteralPath $file)) { throw 'Missing registered font file.' }
+                if (-not (Test-Path -LiteralPath $file) -or $file.Contains('/')) { throw 'Invalid registered font path.' }
             } else {
                 $machine = 'HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
                 [void](Get-ItemPropertyValue -Path $machine -Name $face)
