@@ -31,6 +31,30 @@ impl ResetTime {
         }
     }
 
+    pub fn elapsed_percent(self, now: u64, window_minutes: u64) -> Option<f64> {
+        let length = window_minutes * 60;
+        let left = self.0.checked_sub(now)?;
+        (left > 0 && left <= length).then(|| 100.0 * (length - left) as f64 / length as f64)
+    }
+
+    pub fn short_utc(self, now: u64, weekly: bool) -> String {
+        if self.0 <= now {
+            return "Due".to_owned();
+        }
+        let days = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+        let day = if weekly || self.0 / DAY != now / DAY {
+            days[(self.0 / DAY % 7) as usize]
+        } else {
+            ""
+        };
+        let clock = format!("{:02}:{:02}Z", self.0 % DAY / 3600, self.0 % 3600 / 60);
+        if day.is_empty() {
+            clock
+        } else {
+            format!("{day} {clock}")
+        }
+    }
+
     pub fn utc(self, now: u64) -> String {
         let hour = self.0 % DAY / 3_600;
         let minute = self.0 % 3_600 / 60;

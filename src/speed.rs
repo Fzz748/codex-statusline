@@ -114,8 +114,11 @@ impl Tracker {
         let rates = Rates {
             recent,
             last: sample.last,
-            average: (sample.tokens > 0)
-                .then(|| sample.tokens as f64 / sample.elapsed.as_secs_f64()),
+            average: if sample.tokens > 0 {
+                Some(sample.tokens as f64 / sample.elapsed.as_secs_f64())
+            } else {
+                None
+            },
         };
         *previous = sample;
         rates

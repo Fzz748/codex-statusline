@@ -16,7 +16,7 @@ $stage = Join-Path ([System.IO.Path]::GetTempPath()) ('codex-statusline-package-
 [void](New-Item -ItemType Directory -Path $stage)
 try {
     Copy-Item -LiteralPath (Join-Path $root "target/$Target/release/$exe") -Destination $stage
-    foreach ($file in @('LICENSE', 'config.example.json', 'config.full.example.json')) {
+    foreach ($file in @('LICENSE', 'config.example.json', 'config.full.example.json', 'config.cometix.example.json')) {
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage
     }
     if ($Platform -eq 'windows') {
@@ -24,7 +24,7 @@ try {
     } else {
         & chmod 755 (Join-Path $stage $exe)
         if ($LASTEXITCODE -ne 0) { throw 'Could not set the executable mode.' }
-        & tar -czf $destination -C $stage $exe LICENSE config.example.json config.full.example.json
+        & tar -czf $destination -C $stage $exe LICENSE config.example.json config.full.example.json config.cometix.example.json
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the release archive.' }
     }
     $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
